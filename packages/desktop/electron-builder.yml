@@ -1,5 +1,6 @@
 appId: com.promptmama.app
 productName: Prompt Mama
+executableName: prompt-mama
 copyright: Copyright © 2026 Prompt Mama Contributors
 
 directories:
