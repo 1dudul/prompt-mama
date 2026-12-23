@@ -2,7 +2,9 @@
   "name": "prompt-mama-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "Cheap-model interactive prompt clarifier to expensive-model precision executor for Vibe Coding",
+  "description": "Visual prompt tree decomposer & modular prompt studio with built-in bidirectional MCP server",
+  "repository": "https://github.com/1dudul/prompt-mama.git",
+  "license": "MIT",
   "scripts": {
     "start": "pnpm build && pnpm --filter @prompt-mama/desktop start",
     "dev": "pnpm --filter @prompt-mama/web dev",

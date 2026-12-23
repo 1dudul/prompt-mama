@@ -41,7 +41,7 @@ jobs:
       - name: Build & Package Desktop Installer
         run: pnpm ${{ matrix.script }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
 
       - name: Upload Release Artifacts
         uses: softprops/action-gh-release@v2
