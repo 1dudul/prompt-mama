@@ -1,0 +1,486 @@
+import type {
+  FeatureNode,
+  NodeExpandResult,
+  NodeRelation,
+  RelationType,
+  TreeDecomposeResult,
+} from './types.js';
+
+export const THINKING_DELIMITER = '<<<THINKING>>>';
+export const TREE_JSON_DELIMITER = '<<<TREE_JSON>>>';
+export const CHILDREN_JSON_DELIMITER = '<<<CHILDREN_JSON>>>';
+
+let nodeSeq = 1;
+export function createNodeId(prefix = 'n'): string {
+  return `${prefix}_${Date.now().toString(36)}_${(nodeSeq++).toString(36)}`;
+}
+
+/**
+ * Extracts a JSON object reliably even when cheap/weak models include
+ * <think> tags, markdown code fences, or trailing commas.
+ */
+export function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // continue
+  }
+
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(fenceMatch[1].trim());
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const slice = cleaned.slice(firstBrace, lastBrace + 1);
+    try {
+      const parsed = JSON.parse(slice);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      const noTrailing = slice.replace(/,\s*([}\]])/g, '$1');
+      try {
+        const parsed = JSON.parse(noTrailing);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function normalizeFeatureNodes(rawList: unknown[], depth = 0): FeatureNode[] {
+  if (!Array.isArray(rawList) || depth > 8) return [];
+
+  return rawList
+    .slice(0, 30)
+    .map((item) => {
+      if (typeof item === 'string') {
+        return {
+          id: createNodeId(),
+          label: item.trim(),
+          prompt: `实现「${item.trim()}」功能，保证交互清晰、状态完备且无报错。`,
+          checked: true,
+          expanded: depth < 2,
+          children: [],
+        };
+      }
+      const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const label =
+        typeof o.label === 'string' && o.label.trim()
+          ? o.label.trim()
+          : typeof o.name === 'string' && o.name.trim()
+            ? o.name.trim()
+            : '';
+      const note =
+        typeof o.note === 'string' && o.note.trim() ? o.note.trim() : undefined;
+      const prompt =
+        typeof o.prompt === 'string' && o.prompt.trim()
+          ? o.prompt.trim()
+          : note
+            ? `实现「${label}」：${note}。`
+            : label
+              ? `实现「${label}」相关功能与清晰交互状态。`
+              : '';
+      const children = normalizeFeatureNodes(
+        Array.isArray(o.children) ? o.children : [],
+        depth + 1
+      );
+      const checked =
+        typeof o.checked === 'boolean' ? o.checked : true;
+
+      return {
+        id: typeof o.id === 'string' && o.id ? o.id : createNodeId(),
+        label,
+        note,
+        prompt,
+        checked,
+        expanded: depth < 2,
+        children,
+      };
+    })
+    .filter((n) => Boolean(n.label));
+}
+
+export const RELATION_LABELS: Record<string, string> = {
+  depends: '依赖',
+  dataflow: '数据流',
+  conflict: '互斥',
+  sync: '联动',
+};
+
+export function getRelationLabel(type: RelationType): string {
+  return RELATION_LABELS[type] ?? String(type || '关联');
+}
+
+function flattenNodeLookup(nodes: FeatureNode[]): {
+  byId: Map<string, FeatureNode>;
+  byLabel: Map<string, FeatureNode>;
+} {
+  const byId = new Map<string, FeatureNode>();
+  const byLabel = new Map<string, FeatureNode>();
+  const walk = (list: FeatureNode[]) => {
+    for (const n of list) {
+      byId.set(n.id, n);
+      byLabel.set(n.label.trim().toLowerCase(), n);
+      if (n.children.length > 0) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return { byId, byLabel };
+}
+
+function normalizeRelationType(raw: unknown): RelationType {
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s) return 'depends';
+  if (s.includes('data') || s.includes('flow') || s.includes('数据') || s.includes('输出')) {
+    return 'dataflow';
+  }
+  if (s.includes('conflict') || s.includes('mutex') || s.includes('互斥') || s.includes('二选一')) {
+    return 'conflict';
+  }
+  if (s.includes('sync') || s.includes('collab') || s.includes('联动') || s.includes('双向')) {
+    return 'sync';
+  }
+  if (s.includes('depend') || s.includes('依赖') || s.includes('前置')) {
+    return 'depends';
+  }
+  // Preserve custom extensible relation type names cleanly
+  return s.slice(0, 16);
+}
+
+export function normalizeRelations(
+  rawList: unknown[],
+  nodes: FeatureNode[]
+): NodeRelation[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const { byId, byLabel } = flattenNodeLookup(nodes);
+  const seen = new Set<string>();
+  const results: NodeRelation[] = [];
+
+  const resolveRef = (ref: unknown): FeatureNode | undefined => {
+    if (typeof ref !== 'string' || !ref.trim()) return undefined;
+    const key = ref.trim();
+    return byId.get(key) ?? byLabel.get(key.toLowerCase());
+  };
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const fromNode = resolveRef(o.fromId ?? o.from ?? o.source);
+    const toNode = resolveRef(o.toId ?? o.to ?? o.target);
+    if (!fromNode || !toNode || fromNode.id === toNode.id) continue;
+
+    const type = normalizeRelationType(o.type ?? o.relation ?? o.kind);
+    const dedupeKey = `${fromNode.id}->${toNode.id}:${type}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    results.push({
+      id: typeof o.id === 'string' && o.id ? o.id : createNodeId('rel'),
+      fromId: fromNode.id,
+      toId: toNode.id,
+      type,
+      label: typeof o.label === 'string' && o.label.trim() ? o.label.trim().slice(0, 18) : undefined,
+    });
+  }
+
+  return results;
+}
+
+export function serializeRelationsToText(
+  relations: NodeRelation[],
+  nodes: FeatureNode[],
+  options: { onlyChecked?: boolean } = {}
+): string {
+  if (!relations.length) return '';
+  const { byId } = flattenNodeLookup(nodes);
+  const lines: string[] = [];
+
+  for (const rel of relations) {
+    const from = byId.get(rel.fromId);
+    const to = byId.get(rel.toId);
+    if (!from || !to) continue;
+    if (options.onlyChecked && (!from.checked || !to.checked)) continue;
+
+    const typeName = getRelationLabel(rel.type);
+    const arrow = rel.type === 'conflict' || rel.type === 'sync' ? '⇄' : '→';
+    const detail = rel.label ? `（${rel.label}）` : '';
+    lines.push(`- **${from.label}** ${arrow}【${typeName}】${arrow} **${to.label}**${detail}`);
+  }
+
+  return lines.join('\n');
+}
+
+export function parseTreeDecomposeOutput(fullText: string): TreeDecomposeResult {
+  // Capture optional <think> content as part of thinking if model uses reasoning tags
+  const thinkMatches = Array.from(fullText.matchAll(/<think>([\s\S]*?)<\/think>/gi))
+    .map((m) => m[1].trim())
+    .filter(Boolean);
+  const withoutThink = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  const jsonIdx = withoutThink.indexOf(TREE_JSON_DELIMITER);
+  let thinking = '';
+  let jsonPart = withoutThink;
+
+  if (jsonIdx !== -1) {
+    thinking = withoutThink
+      .slice(0, jsonIdx)
+      .replace(THINKING_DELIMITER, '')
+      .trim();
+    jsonPart = withoutThink.slice(jsonIdx + TREE_JSON_DELIMITER.length).trim();
+  } else if (thinkMatches.length > 0) {
+    thinking = thinkMatches.join('\n');
+  }
+
+  const obj = extractJsonObject(jsonPart);
+  const rawNodes =
+    (obj && Array.isArray(obj.nodes) && obj.nodes) ||
+    (obj && Array.isArray(obj.tree) && obj.tree) ||
+    [];
+  const nodes = normalizeFeatureNodes(rawNodes);
+  const rawRelations =
+    (obj && Array.isArray(obj.relations) && obj.relations) ||
+    (obj && Array.isArray(obj.edges) && obj.edges) ||
+    [];
+  const relations = normalizeRelations(rawRelations, nodes);
+
+  if (!thinking && obj && typeof obj.thinking === 'string') {
+    thinking = obj.thinking.trim();
+  }
+
+  return {
+    thinking: thinking || '已从核心模块、交互体验与工程边界完成初步拆解。',
+    nodes,
+    relations,
+  };
+}
+
+export function parseNodeExpandOutput(fullText: string): NodeExpandResult {
+  const withoutThink = fullText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const markerIdx =
+    withoutThink.indexOf(CHILDREN_JSON_DELIMITER) !== -1
+      ? withoutThink.indexOf(CHILDREN_JSON_DELIMITER)
+      : withoutThink.indexOf(TREE_JSON_DELIMITER);
+  const markerLen =
+    withoutThink.indexOf(CHILDREN_JSON_DELIMITER) !== -1
+      ? CHILDREN_JSON_DELIMITER.length
+      : TREE_JSON_DELIMITER.length;
+
+  let thinking = '';
+  let jsonPart = withoutThink;
+
+  if (markerIdx !== -1) {
+    thinking = withoutThink
+      .slice(0, markerIdx)
+      .replace(THINKING_DELIMITER, '')
+      .trim();
+    jsonPart = withoutThink.slice(markerIdx + markerLen).trim();
+  }
+
+  const obj = extractJsonObject(jsonPart);
+  const rawChildren =
+    (obj && Array.isArray(obj.children) && obj.children) ||
+    (obj && Array.isArray(obj.nodes) && obj.nodes) ||
+    [];
+
+  return {
+    thinking: thinking || '已围绕该节点拆出更细粒度的可组合子项。',
+    children: normalizeFeatureNodes(rawChildren, 1),
+  };
+}
+
+/**
+ * Formats the tree (either checked-only or full) as a clean indented Markdown list.
+ */
+export function serializeTreeToOutline(
+  nodes: FeatureNode[],
+  options: { onlyChecked?: boolean } = {},
+  depth = 0
+): string {
+  const lines: string[] = [];
+  const indent = '  '.repeat(depth);
+
+  for (const node of nodes) {
+    const childText = serializeTreeToOutline(node.children, options, depth + 1);
+    const hasIncludedChild = Boolean(childText);
+
+    if (options.onlyChecked && !node.checked && !hasIncludedChild) {
+      continue;
+    }
+
+    const mark = options.onlyChecked ? '-' : node.checked ? '- [x]' : '- [ ]';
+    const detailText = node.prompt?.trim()
+      ? `\n${indent}  > ${node.prompt.trim().replace(/\n+/g, ' ')}`
+      : node.note
+        ? `（${node.note}）`
+        : '';
+    lines.push(`${indent}${mark} **${node.label}**${detailText}`);
+    if (childText) {
+      lines.push(childText);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Best-effort incremental parser for partially streamed `<<<TREE_JSON>>>` buffers.
+ * Closes unclosed strings/brackets/braces so completed top-level & child nodes can
+ * bloom onto the visual tree canvas in real time while the LLM is still streaming!
+ */
+export function parsePartialTreeNodes(rawBuffer: string): FeatureNode[] {
+  const withoutThink = rawBuffer.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const idx = withoutThink.indexOf(TREE_JSON_DELIMITER);
+  if (idx === -1) return [];
+
+  let slice = withoutThink.slice(idx + TREE_JSON_DELIMITER.length).trim();
+  slice = slice.replace(/^```(?:json)?\s*/i, '');
+  const firstBrace = slice.indexOf('{');
+  if (firstBrace === -1) return [];
+  slice = slice.slice(firstBrace);
+
+  // Repair truncated JSON by tracking string state and open delimiters
+  let inString = false;
+  let escaped = false;
+  const stack: string[] = [];
+  let lastValidCut = slice.length;
+
+  for (let i = 0; i < slice.length; i++) {
+    const ch = slice[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === '{') stack.push('}');
+    else if (ch === '[') stack.push(']');
+    else if ((ch === '}' || ch === ']') && stack.length > 0) {
+      stack.pop();
+      if (stack.length <= 2) {
+        lastValidCut = i + 1;
+      }
+    }
+  }
+
+  // Try closing from current end (trimming incomplete trailing key/value)
+  const candidates: string[] = [];
+  const baseTrimmed = slice
+    .slice(0, lastValidCut)
+    .replace(/,\s*$/, '');
+  if (baseTrimmed) {
+    // Recount stack on baseTrimmed
+    const st: string[] = [];
+    let str = false;
+    let esc = false;
+    for (let i = 0; i < baseTrimmed.length; i++) {
+      const c = baseTrimmed[i];
+      if (esc) { esc = false; continue; }
+      if (c === '\\' && str) { esc = true; continue; }
+      if (c === '"') { str = !str; continue; }
+      if (str) continue;
+      if (c === '{') st.push('}');
+      else if (c === '[') st.push(']');
+      else if ((c === '}' || c === ']') && st.length > 0) st.pop();
+    }
+    candidates.push(baseTrimmed + st.reverse().join(''));
+  }
+
+  for (const cand of candidates) {
+    try {
+      const parsed = JSON.parse(cand.replace(/,\s*([}\]])/g, '$1')) as Record<string, unknown>;
+      const rawNodes =
+        (Array.isArray(parsed.nodes) && parsed.nodes) ||
+        (Array.isArray(parsed.tree) && parsed.tree) ||
+        [];
+      if (rawNodes.length > 0) {
+        return normalizeFeatureNodes(rawNodes);
+      }
+    } catch {
+      // keep waiting for more chunks
+    }
+  }
+  return [];
+}
+
+/**
+ * Deterministic 0ms instant prompt assembler from the user's checked tree & per-node prompts.
+ * Guarantees zero detail loss and immediate usability before optional AI deep polishing.
+ */
+export function assemblePromptFromTree(params: {
+  rawInput: string;
+  nodes: FeatureNode[];
+  relations?: NodeRelation[];
+}): string {
+  const checkedOutline = serializeTreeToOutline(params.nodes, { onlyChecked: true });
+  const relationsText = serializeRelationsToText(
+    params.relations ?? [],
+    params.nodes,
+    { onlyChecked: true }
+  );
+  if (!checkedOutline.trim()) {
+    return params.rawInput.trim();
+  }
+  const relBlock = relationsText
+    ? `\n\n# 模块间关系与协作约束\n${relationsText}`
+    : '';
+  return `# 任务目标\n${params.rawInput.trim()}\n\n# 已选模块与具体要求\n${checkedOutline}${relBlock}\n\n# 执行要求\n- 严格落实以上已勾选模块与各自要求，并遵守上述模块间依赖、数据流、互斥与联动关系。\n- 未列出的无关改动不要擅自添加，完成后逐项核对再交付。`;
+}
+
+export function countCheckedNodes(nodes: FeatureNode[]): { checked: number; total: number } {
+  let checked = 0;
+  let total = 0;
+  for (const n of nodes) {
+    total++;
+    if (n.checked) checked++;
+    if (n.children.length > 0) {
+      const sub = countCheckedNodes(n.children);
+      checked += sub.checked;
+      total += sub.total;
+    }
+  }
+  return { checked, total };
+}
+
+export function findNodePath(
+  nodes: FeatureNode[],
+  targetId: string,
+  trail: string[] = []
+): { node: FeatureNode; path: string[] } | null {
+  for (const n of nodes) {
+    const nextTrail = [...trail, n.label];
+    if (n.id === targetId) return { node: n, path: nextTrail };
+    if (n.children.length > 0) {
+      const found = findNodePath(n.children, targetId, nextTrail);
+      if (found) return found;
+    }
+  }
+  return null;
+}

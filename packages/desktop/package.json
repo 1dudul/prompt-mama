@@ -1,0 +1,27 @@
+{
+  "name": "@prompt-mama/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prompt Mama desktop application — visual prompt tree clarifier and local MCP server for Vibe Coding",
+  "author": "Prompt Mama Contributors",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "node scripts/dev.mjs",
+    "start": "pnpm build && electron .",
+    "pack:dir": "pnpm build && electron-builder --config electron-builder.yml --dir",
+    "dist:win": "pnpm build && electron-builder --config electron-builder.yml --win",
+    "dist:mac": "pnpm build && electron-builder --config electron-builder.yml --mac",
+    "dist:linux": "pnpm build && electron-builder --config electron-builder.yml --linux"
+  },
+  "dependencies": {
+    "@prompt-mama/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "electron": "^34.2.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.2"
+  }
+}

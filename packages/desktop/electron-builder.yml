@@ -1,0 +1,62 @@
+appId: com.promptmama.app
+productName: Prompt Mama
+copyright: Copyright © 2026 Prompt Mama Contributors
+
+directories:
+  output: release
+  buildResources: build
+
+asar: true
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: ../web/dist
+    to: web
+  - from: ../mcp/dist/prompt-mama-mcp.mjs
+    to: mcp/prompt-mama-mcp.mjs
+  - from: ../../skills
+    to: skills
+
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Prompt Mama
+
+portable:
+  artifactName: Prompt-Mama-${version}-win-portable.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+
+linux:
+  icon: build/icon.png
+  category: Development
+  target:
+    - target: AppImage
+      arch:
+        - x64

@@ -1,0 +1,36 @@
+{
+  "name": "prompt-mama-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cheap-model interactive prompt clarifier to expensive-model precision executor for Vibe Coding",
+  "scripts": {
+    "start": "pnpm build && pnpm --filter @prompt-mama/desktop start",
+    "dev": "pnpm --filter @prompt-mama/web dev",
+    "dev:web": "pnpm --filter @prompt-mama/web dev",
+    "dev:desktop": "pnpm --filter @prompt-mama/desktop dev",
+    "build": "pnpm --filter @prompt-mama/core build && pnpm --filter @prompt-mama/mcp build && pnpm --filter @prompt-mama/web build && pnpm --filter @prompt-mama/desktop build",
+    "build:core": "pnpm --filter @prompt-mama/core build",
+    "build:mcp": "pnpm --filter @prompt-mama/mcp build",
+    "build:web": "pnpm --filter @prompt-mama/web build",
+    "build:desktop": "pnpm --filter @prompt-mama/desktop build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @prompt-mama/core test && pnpm --filter @prompt-mama/mcp test",
+    "dist:dir": "pnpm build && pnpm --filter @prompt-mama/desktop pack:dir",
+    "dist:win": "pnpm build && pnpm --filter @prompt-mama/desktop dist:win",
+    "dist:mac": "pnpm build && pnpm --filter @prompt-mama/desktop dist:mac",
+    "dist:linux": "pnpm build && pnpm --filter @prompt-mama/desktop dist:linux"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}
