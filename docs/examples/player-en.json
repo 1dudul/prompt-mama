@@ -1,0 +1,149 @@
+{
+  "schema": "promptree-backup/v1",
+  "exportedAt": "2026-12-25T00:00:00.000Z",
+  "sessions": [
+    {
+      "id": "example-player-en",
+      "title": "Music player · Demo",
+      "createdAt": 1798156800000,
+      "updatedAt": 1798156800000,
+      "templateId": "feature",
+      "rawInput": "Music player",
+      "tree": [
+        {
+          "id": "playback",
+          "label": "Playback",
+          "prompt": "Play local tracks offline.",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "library",
+              "label": "Import tracks",
+              "prompt": "Skip duplicate MP3 and FLAC files.",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "accepted",
+              "criteria": [
+                "Importing a file twice leaves one track."
+              ],
+              "files": [
+                "src/library.ts"
+              ]
+            },
+            {
+              "id": "queue",
+              "label": "Play queue",
+              "prompt": "Reorder and resume on restart.",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "running",
+              "files": [
+                "src/queue.ts"
+              ],
+              "assignee": "Codex"
+            }
+          ]
+        },
+        {
+          "id": "favorites",
+          "label": "Favorites",
+          "prompt": "Sync on sign-in.",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "star",
+              "label": "Save a song",
+              "prompt": "Tap the heart to toggle favorites.",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "accepted",
+              "criteria": [
+                "Keep favorites across restarts."
+              ],
+              "files": [
+                "src/favorites.ts"
+              ]
+            },
+            {
+              "id": "sync",
+              "label": "Device sync",
+              "prompt": "Merge offline changes on reconnect.",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "assignee": "Codex",
+              "files": [
+                "src/sync.ts"
+              ],
+              "criteria": [
+                "A song saved on mobile appears on desktop.",
+                "Reconnecting never duplicates a favorite."
+              ]
+            }
+          ]
+        },
+        {
+          "id": "account",
+          "label": "Privacy",
+          "prompt": "Sign in only for sync.",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "login",
+              "label": "Sign in",
+              "prompt": "Ask for sign-in when sync is enabled. Cancelling keeps local playback and favorites available.",
+              "checked": false,
+              "expanded": true,
+              "children": [],
+              "assignee": "Claude Code",
+              "criteria": [
+                "Restore favorites after sign-in.",
+                "Switching accounts hides the previous favorites."
+              ],
+              "files": [
+                "src/account.ts"
+              ]
+            },
+            {
+              "id": "local",
+              "label": "Local privacy",
+              "prompt": "Sync IDs, never audio files.",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "decision": "locked",
+              "files": [
+                "src/privacy.ts"
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "id": "sync-login",
+          "fromId": "sync",
+          "toId": "login",
+          "type": "depends"
+        },
+        {
+          "id": "star-sync",
+          "fromId": "star",
+          "toId": "sync",
+          "type": "dataflow",
+          "label": "Changes"
+        }
+      ],
+      "treeDirty": true,
+      "includeWorkspaceContext": false,
+      "finalPrompt": ""
+    }
+  ],
+  "templates": []
+}

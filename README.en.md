@@ -1,40 +1,74 @@
-# promptree
+<p align="center"><img src="./packages/desktop/build/icon.png" width="68" alt=""></p>
+<h1 align="center">promptree</h1>
+<p align="center">
+  <strong>Turn a brief into a feature tree, build a prompt for your coding assistant, and review each task.</strong>
+</p>
+<p align="center">
+  <a href="https://github.com/1dudul/promptree/releases/latest"><strong>Download desktop app</strong></a> ·
+  <a href="#demo">Watch the demo</a> ·
+  <a href="./docs/examples/player-en.json">Sample project</a> ·
+  <a href="./README.md">中文</a> ·
+  <a href="./LICENSE">MIT</a>
+</p>
+<p align="center">Windows · macOS · Linux &nbsp; | &nbsp; Local storage · Try it without an API key</p>
 
-**Choose the scope of your project, hand modules to AI agents, and review the results.**
+Imagine building a music player. You select **Device sync** but leave **Sign in** unchecked. Before you send the prompt to Codex, Claude Code or Cursor, promptree checks the dependencies you drew and flags the missing feature.
 
-[中文](./README.md) · [MIT](./LICENSE) · [GitHub](https://github.com/1dudul/promptree)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/images/tree-dark-en.png">
+  <img src="./docs/images/tree-en.png" alt="Music player feature tree. A blue dependency arrow connects Device sync to the unchecked Sign in module. Workbench shows one issue.">
+</picture>
 
-promptree is a local-first visual workbench for requirements and tasks. Start from a brief, a manually edited tree or an existing codebase. Each module holds its own prompt, acceptance criteria, files, owner and activity log. The desktop app shares specifications and progress with clients such as Codex, Claude Code and Cursor over MCP.
+## Demo
 
-## Quick start
+**Select features to define scope. Accept tasks to unlock the next ones.** Adding Sign in puts its acceptance criteria and file paths in the prompt. Device sync stays out of the ready queue until you accept Sign in.
 
-Download the Windows, macOS or Linux desktop app from [GitHub Releases](https://github.com/1dudul/promptree/releases/latest). MCP requires Node.js 20+. For development, also install pnpm 9+.
+![Check the missing prerequisite, generate a prompt, review Sign in and unlock Device sync](./docs/images/demo-en.gif)
 
-~~~sh
-git clone https://github.com/1dudul/promptree.git
-cd promptree
-pnpm install --frozen-lockfile
-pnpm start
-~~~
+### Try it yourself
 
-Windows users can also run `promptree.cmd` after installing dependencies. For development use `pnpm dev:desktop` or `pnpm build:core && pnpm dev:web`. Verify with `pnpm build && pnpm test && pnpm typecheck`. The platform packaging scripts are `pnpm dist:win`, `pnpm dist:mac` and `pnpm dist:linux`.
+1. [Download the desktop app](https://github.com/1dudul/promptree/releases/latest) and save the [music player sample](https://raw.githubusercontent.com/1dudul/promptree/main/docs/examples/player-en.json) as `player-en.json`. Open **Settings → General & Data → Import JSON** in the top right, select the file and click **Done**.
+2. Click **Build Prompt**, then **Include prerequisite** in **Checks**. Click **Generate prompt**. Look for “A song saved on mobile appears on desktop” in the full prompt on the right.
+3. Open **Workbench → Modules → Sign in**. Change **Status** to **Accepted**. Switch to **Ready tasks** to see **Device sync** assigned to Codex.
 
-1. Open **Workbench** to create a module without a model. For AI decomposition, configure an OpenAI-compatible provider, Anthropic or Ollama in Settings and enter a brief.
-2. Select, edit, drag, copy or expand nodes. Add relationships across branches for dependencies, data flow, conflicts and synchronization. Search, undo, redo, templates and skills are available.
-3. Enter testable acceptance criteria, project-relative paths and an owner in **Workbench → Modules**. Lock confirmed requirements, explicitly exclude features, defer decisions or allow AI edits. Release protected decisions before changing their branches.
-4. Review **Checks** for missing prerequisites, conflicts and cycles. Fix the selection or the relationship. Generating a specification with warnings keeps the warnings visible and leaves affected tasks out of the ready queue.
-5. Inspect **Change impact** for downstream consumers, parent tasks and related files. The analysis follows recorded edges. Copy a module or build the full specification, optionally polish it with AI, substitute variables, compare revisions and export Markdown, Cursor Rules, CLAUDE.md, AGENTS.md or JSON.
+> Captured in the Windows app v0.2.0. The demo uses a simulated task report sent through the local MCP server. No agent wrote player code. You can follow the steps manually without a model or MCP. Some relationship labels and prompt headings appear in Chinese in this version.
 
-## Map an existing project
+## Start your own project
 
-Open **Workspace** and select a project. Both modes create a separate session.
+| Starting point | First step |
+| --- | --- |
+| A rough idea | Configure an OpenAI-compatible provider, Anthropic or Ollama in Settings. Describe your goal and let the model draft a feature tree. |
+| A list of requirements | Add modules in **Workbench**, drag them into place and check the ones you want to build. This works offline. |
+| An existing codebase | Open **Project** and choose **Map locally** or **Infer with AI**. Both create a new session and keep your current tree. |
+
+**Choose the scope.** Edit, copy or split nodes. Draw links to record dependencies, conflicts, data flow and synchronization. Use search, undo, redo and reusable templates on the canvas. Lock confirmed requirements, exclude features, defer decisions or allow AI edits. Release a protected decision before changing its branch.
+
+**Hand off a task.** Copy a module prompt or assemble the full specification. Substitute `{{variables}}`, polish the text with AI, compare revisions and export Markdown, Cursor Rules, `CLAUDE.md`, `AGENTS.md` or JSON with the graph. Missing dependencies, conflicts and cycles keep affected tasks out of the ready queue even if you generate a prompt with warnings.
+
+**Review the result.** Check each module’s owner, files and acceptance criteria. For Sign in, verify that favorites return after login and that switching accounts hides the previous user’s favorites. **Change impact** follows recorded relationships to show affected modules, parents and files.
+
+![Sign in under review in the workbench, with two acceptance criteria, the owner, related file and affected features](./docs/images/workbench-en.png)
+
+<details>
+<summary><strong>What the scanner reads and what goes to the model</strong></summary>
 
 - Local mapping groups detected sources by directory, extracts symbols and resolves common JS, TS and Python imports offline. Check dynamic imports, unusual aliases and cross-language dependencies manually.
 - AI mapping sends selected relative paths and excerpts to the configured model, up to 4,000 characters per file and 24,000 total. Inspect the selection first. Other AI actions with workspace context enabled may also include the root path, stack and directory outline.
 
-## Coordinate multiple agents
+</details>
 
-Use **MCP** in the desktop app to test the server and copy the configuration. The CLI runs with a local Node.js installation. Replace the path in the example with your absolute script path.
+## Connect a coding assistant
+
+promptree tracks assignments, reports and reviews. Connected coding assistants edit the code. To use MCP, install Node.js 20+, open **MCP** in the desktop app, run the self-test and copy the configuration for your client. The web app supports manual handoff and progress updates.
+
+1. Assign distinct agent names to independent modules. Copy each handoff from **Workbench → Ready tasks** and send it to the corresponding client.
+2. Have each agent call `list_tasks`, pin the session ID and wait for a successful `claim_task` before editing. Running tasks reserve matching recorded file paths. Use separate Git worktrees for filesystem isolation.
+3. Agents call `report_task` with progress, blockers or a review request, including verification results and changed files. Accept the work in **Modules** to unlock dependent tasks and parent integration. Each task retains its last 50 events.
+
+<details>
+<summary><strong>Codex, Claude Code and Cursor setup and MCP tools</strong></summary>
+
+After building from source, replace the example path with your script’s absolute path. For packaged builds, copy the configuration from the desktop app.
 
 ~~~sh
 codex mcp add promptree -- node "/absolute/path/to/promptree/packages/mcp/dist/promptree-mcp.mjs"
@@ -47,8 +81,6 @@ Cursor configuration for `mcp.json`
 {"mcpServers":{"promptree":{"command":"node","args":["/absolute/path/to/promptree/packages/mcp/dist/promptree-mcp.mjs"]}}}
 ~~~
 
-Assign distinct names and send the instructions from **Ready tasks** to connected clients. Clients execute the code. The web version supports manual handoff and progress tracking.
-
 | Tools | Purpose |
 | --- | --- |
 | get_active_prompt / get_node_prompt | Read a current specification or module |
@@ -57,14 +89,39 @@ Assign distinct names and send the instructions from **Ready tasks** to connecte
 | list_tasks / analyze_impact | Inspect the queue, checks and affected modules |
 | claim_task / report_task | Reserve one task, report progress or blockers and request review |
 
-Pin the session ID returned by `list_tasks`. Start work only after a successful claim. Running tasks reserve matching recorded file paths. Use separate Git worktrees when parallel edits need isolation. A human accepts work in the UI to unlock dependent tasks and parent integration. Each task retains its last 50 events.
+</details>
 
-## Local data and upgrades
+## Reference
+
+<details>
+<summary><strong>Local storage, backups and upgrading from Prompt Mama</strong></summary>
 
 Sessions, templates and model settings are stored locally. The desktop app shares up to 50 sessions, 60 templates, variables and project metadata with trusted clients through `~/.promptree/state.json`. Model settings are excluded. Set `PROMPTREE_STATE_FILE` consistently on both sides to isolate a project. Agent names coordinate assignments and do not authenticate clients.
 
-Close Prompt Mama and export a backup before upgrading. The new app attempts to copy legacy Electron storage and migrate browser keys on the same origin. Import a backup from Settings when changing environments. Existing skills remain readable. New skills are saved in `~/.promptree/skills/`. Replace the old MCP configuration with the new script path.
+Export a backup and close Prompt Mama before upgrading. The new app attempts to copy legacy Electron storage and migrate browser keys on the same origin. Import a backup from Settings when changing environments. Existing skills remain readable. New skills are saved in `~/.promptree/skills/`. Replace the old MCP configuration with the new script path.
 
 A newer MCP snapshot takes priority over a stale desktop write. Avoid simultaneous edits to the same specification. If a crash leaves a `state.json.lock` file, verify that the recorded process has exited and all writers are stopped before removing it.
+
+</details>
+
+<details>
+<summary><strong>Run from source, test and package</strong></summary>
+
+Install Node.js 20+ and pnpm 9+.
+
+~~~sh
+git clone https://github.com/1dudul/promptree.git
+cd promptree
+pnpm install --frozen-lockfile
+pnpm start
+~~~
+
+Windows users can also run `promptree.cmd` after installing dependencies. For development use `pnpm dev:desktop` or `pnpm build:core && pnpm dev:web`. Verify with `pnpm build && pnpm test && pnpm typecheck`. The platform packaging scripts are `pnpm dist:win`, `pnpm dist:mac` and `pnpm dist:linux`.
+
+The workspace includes `packages/core` for graph checks and prompt generation, `packages/web` for the Vue 3 interface, `packages/desktop` for Electron and project scanning, and `packages/mcp` for the local stdio server.
+
+</details>
+
+[Pilot guide (Chinese)](./PILOT.md) · [Release history](https://github.com/1dudul/promptree/releases) · [Report an issue](https://github.com/1dudul/promptree/issues)
 
 Thanks to [prompt-optimizer](https://github.com/linshenkx/prompt-optimizer) for inspiration.

@@ -1,0 +1,149 @@
+{
+  "schema": "promptree-backup/v1",
+  "exportedAt": "2026-12-25T00:00:00.000Z",
+  "sessions": [
+    {
+      "id": "example-player-zh",
+      "title": "音乐播放器 · 示例",
+      "createdAt": 1798156800000,
+      "updatedAt": 1798156800000,
+      "templateId": "feature",
+      "rawInput": "做一个音乐播放器",
+      "tree": [
+        {
+          "id": "playback",
+          "label": "本地播放",
+          "prompt": "无需联网即可播放本地歌曲。",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "library",
+              "label": "导入音乐",
+              "prompt": "支持 MP3 和 FLAC，自动去重。",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "accepted",
+              "criteria": [
+                "同一文件导入两次，曲库只显示一首歌。"
+              ],
+              "files": [
+                "src/library.ts"
+              ]
+            },
+            {
+              "id": "queue",
+              "label": "播放队列",
+              "prompt": "拖动排序，重启后继续播放。",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "running",
+              "files": [
+                "src/queue.ts"
+              ],
+              "assignee": "Codex"
+            }
+          ]
+        },
+        {
+          "id": "favorites",
+          "label": "我的收藏",
+          "prompt": "本地保存，登录后同步。",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "star",
+              "label": "收藏歌曲",
+              "prompt": "点爱心收藏，再点一次取消。",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "status": "accepted",
+              "criteria": [
+                "重启后保留收藏状态。"
+              ],
+              "files": [
+                "src/favorites.ts"
+              ]
+            },
+            {
+              "id": "sync",
+              "label": "跨设备同步",
+              "prompt": "跨设备合并离线收藏。",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "assignee": "Codex",
+              "files": [
+                "src/sync.ts"
+              ],
+              "criteria": [
+                "手机收藏歌曲后，电脑端能看到这首歌。",
+                "重新联网后，同一首歌只出现一次。"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "account",
+          "label": "账号与隐私",
+          "prompt": "仅在开启同步时要求登录。",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "login",
+              "label": "账号登录",
+              "prompt": "开启同步时提示登录。取消登录后，仍可播放本地音乐和查看收藏。",
+              "checked": false,
+              "expanded": true,
+              "children": [],
+              "assignee": "Claude Code",
+              "criteria": [
+                "登录成功后恢复当前账号的收藏。",
+                "切换账号时不显示上一个账号的收藏。"
+              ],
+              "files": [
+                "src/account.ts"
+              ]
+            },
+            {
+              "id": "local",
+              "label": "本地隐私",
+              "prompt": "仅同步歌曲 ID，不上传音频。",
+              "checked": true,
+              "expanded": true,
+              "children": [],
+              "decision": "locked",
+              "files": [
+                "src/privacy.ts"
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "id": "sync-login",
+          "fromId": "sync",
+          "toId": "login",
+          "type": "depends"
+        },
+        {
+          "id": "star-sync",
+          "fromId": "star",
+          "toId": "sync",
+          "type": "dataflow",
+          "label": "收藏变更"
+        }
+      ],
+      "treeDirty": true,
+      "includeWorkspaceContext": false,
+      "finalPrompt": ""
+    }
+  ],
+  "templates": []
+}
