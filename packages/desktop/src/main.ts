@@ -26,7 +26,7 @@ function migrateProfile() {
     }
   }
 }
-try { migrateProfile(); } catch (err) { console.warn('Profile migration skipped', err); }
+try { if (!app.commandLine.hasSwitch('user-data-dir')) migrateProfile(); } catch (err) { console.warn('Profile migration skipped', err); }
 
 interface HttpProxyRequest {
   url: string;

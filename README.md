@@ -25,7 +25,7 @@ promptree 是本地优先的可视化需求与任务工作台。你可以从一�
 
 ## 安装与开发
 
-需要 Node.js 20+ 和 pnpm 9+。开发分支包含最新工作台功能。旧版安装包仍使用当时的名称。
+在 [GitHub Releases](https://github.com/1dudul/promptree/releases/latest) 下载 Windows、macOS 或 Linux 桌面版。使用 MCP 需要 Node.js 20+。从源码开发还需要 pnpm 9+。
 
 ~~~sh
 git clone https://github.com/1dudul/promptree.git

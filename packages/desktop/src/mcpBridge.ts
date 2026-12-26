@@ -232,7 +232,7 @@ export async function runMcpSelfTest(): Promise<McpSelfTestResult> {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: { protocolVersion: '2024-11-05', clientInfo: { name: 'promptree-selftest', version: '0.1.0' } },
+      params: { protocolVersion: '2024-11-05', clientInfo: { name: 'promptree-selftest', version: '0.2.0' } },
     });
     const req2 = JSON.stringify({
       jsonrpc: '2.0',

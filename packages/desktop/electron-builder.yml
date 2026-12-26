@@ -32,6 +32,7 @@ win:
         - x64
 
 nsis:
+  artifactName: promptree-${version}-win-x64-setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
@@ -39,9 +40,10 @@ nsis:
   shortcutName: promptree
 
 portable:
-  artifactName: promptree-${version}-win-portable.${ext}
+  artifactName: promptree-${version}-win-x64-portable.${ext}
 
 mac:
+  artifactName: promptree-${version}-mac-${arch}.${ext}
   icon: build/icon.png
   category: public.app-category.developer-tools
   target:
@@ -55,6 +57,7 @@ mac:
         - x64
 
 linux:
+  artifactName: promptree-${version}-linux-x64.${ext}
   icon: build/icon.png
   category: Development
   target:

@@ -8,7 +8,7 @@ promptree is a local-first visual workbench for requirements and tasks. Start fr
 
 ## Quick start
 
-Use Node.js 20+ and pnpm 9+. The current workbench is on the main branch. Previous release packages retain their original names.
+Download the Windows, macOS or Linux desktop app from [GitHub Releases](https://github.com/1dudul/promptree/releases/latest). MCP requires Node.js 20+. For development, also install pnpm 9+.
 
 ~~~sh
 git clone https://github.com/1dudul/promptree.git

@@ -1,6 +1,6 @@
 {
   "name": "@promptree/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "promptree desktop application for visual requirements, task tracking and local MCP coordination",
   "author": "promptree Contributors",
@@ -23,6 +23,7 @@
     "@types/node": "^22.13.0",
     "electron": "^34.2.0",
     "electron-builder": "^26.0.12",
+    "playwright-core": "1.56.1",
     "typescript": "^5.8.2"
   }
 }

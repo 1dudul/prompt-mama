@@ -1,6 +1,6 @@
 {
   "name": "promptree-monorepo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Visual workbench for mapping codebases, defining requirements and coordinating AI agents through MCP",
   "repository": "https://github.com/1dudul/promptree.git",
