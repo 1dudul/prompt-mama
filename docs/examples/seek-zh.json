@@ -1,0 +1,95 @@
+{
+  "schema": "promptree-backup/v1",
+  "exportedAt": "2026-12-26T00:00:00.000Z",
+  "sessions": [
+    {
+      "id": "seek-demo-v04-zh",
+      "scenario": "idea",
+      "templateId": "feature",
+      "language": "zh",
+      "layout": "map",
+      "title": "音乐播放器",
+      "rawInput": "做一个音乐播放器，提供播放控制、歌词和播放列表。",
+      "tree": [
+        {
+          "id": "player",
+          "label": "播放控制",
+          "prompt": "支持播放、暂停和切换曲目，切换曲目时从头播放。",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "seek",
+              "label": "进度条",
+              "prompt": "显示当前播放位置，只读，不支持手动跳转。",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            },
+            {
+              "id": "clock",
+              "label": "时间显示",
+              "prompt": "当前时间每秒刷新一次，暂停期间一直保持暂停时的时间。",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            },
+            {
+              "id": "volume",
+              "label": "音量",
+              "prompt": "拖动滑块调节音量，音量范围为 0 至 100。",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "lyrics",
+          "label": "歌词展示",
+          "prompt": "根据当前播放时间逐行高亮歌词，暂停期间高亮行保持不变。",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        },
+        {
+          "id": "list",
+          "label": "播放列表",
+          "prompt": "支持增删、排序。当前曲目自然播完后自动播放下一首。",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        },
+        {
+          "id": "theme",
+          "label": "界面主题",
+          "prompt": "支持深色和浅色两种主题。",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        }
+      ],
+      "relations": [
+        {
+          "fromId": "seek",
+          "toId": "lyrics",
+          "type": "dataflow",
+          "label": "播放位置",
+          "id": "r-lyrics"
+        },
+        {
+          "fromId": "seek",
+          "toId": "clock",
+          "type": "dataflow",
+          "label": "播放位置",
+          "id": "r-clock"
+        }
+      ],
+      "createdAt": 1798243200000,
+      "updatedAt": 1798243200000,
+      "treeDirty": true,
+      "finalPrompt": ""
+    }
+  ],
+  "templates": []
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "promptree-backup/v1",
+  "exportedAt": "2026-12-26T00:00:00.000Z",
+  "sessions": [
+    {
+      "id": "seek-demo-v04-en",
+      "scenario": "idea",
+      "templateId": "feature",
+      "language": "en",
+      "layout": "map",
+      "title": "Music player",
+      "rawInput": "Build a music player with playback controls, lyrics and playlists.",
+      "tree": [
+        {
+          "id": "player",
+          "label": "Playback",
+          "prompt": "Play, pause and switch tracks. Start each new track at the beginning.",
+          "checked": true,
+          "expanded": true,
+          "children": [
+            {
+              "id": "seek",
+              "label": "Seek bar",
+              "prompt": "Show the current position. The bar is read-only.",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            },
+            {
+              "id": "clock",
+              "label": "Elapsed time",
+              "prompt": "Refresh every second. Keep showing the time at which playback was paused.",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            },
+            {
+              "id": "volume",
+              "label": "Volume",
+              "prompt": "Drag the slider to change volume from 0 to 100.",
+              "checked": true,
+              "expanded": true,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "lyrics",
+          "label": "Lyrics",
+          "prompt": "Highlight the current line. Keep the same line highlighted while paused.",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        },
+        {
+          "id": "list",
+          "label": "Playlist",
+          "prompt": "Add, remove and reorder tracks. Play the next track when the current one ends.",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        },
+        {
+          "id": "theme",
+          "label": "Appearance",
+          "prompt": "Support light and dark themes.",
+          "checked": true,
+          "expanded": true,
+          "children": []
+        }
+      ],
+      "relations": [
+        {
+          "fromId": "seek",
+          "toId": "lyrics",
+          "type": "dataflow",
+          "label": "Position",
+          "id": "r-lyrics"
+        },
+        {
+          "fromId": "seek",
+          "toId": "clock",
+          "type": "dataflow",
+          "label": "Position",
+          "id": "r-clock"
+        }
+      ],
+      "createdAt": 1798243200000,
+      "updatedAt": 1798243200000,
+      "treeDirty": true,
+      "finalPrompt": ""
+    }
+  ],
+  "templates": []
+}
