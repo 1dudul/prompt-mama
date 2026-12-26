@@ -6,4 +6,4 @@ if not exist "packages\web\dist\index.html" (
 if not exist "packages\desktop\dist\main.js" (
   call pnpm build:desktop
 )
-start "" cmd /c "pnpm --filter @prompt-mama/desktop exec electron ."
+start "" cmd /c "pnpm --filter @promptree/desktop exec electron ."

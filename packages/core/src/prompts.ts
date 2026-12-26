@@ -31,6 +31,7 @@ export function formatLimitsBlock(limits?: DecomposeLimits): string {
   return `【用户主动设置的拆解限制（必须严格遵守）】\n${rules.join('\n')}`;
 }
 import {
+  decisionConstraints,
   CHILDREN_JSON_DELIMITER,
   serializeRelationsToText,
   serializeTreeToOutline,
@@ -92,7 +93,7 @@ export function buildDecomposeTreeMessages(params: {
   const skillsBlock = formatActiveSkillsBlock(params.activeSkills ?? []);
   const limitsBlock = formatLimitsBlock(params.limits);
 
-  const system = `你是 Prompt Mama 的「通用任务树状拆解引擎」。
+  const system = `你是 promptree 的「通用任务树状拆解引擎」。
 用户的输入可能是任何类型的任务（软件开发、系统排障、界面设计、文档写作、活动策划、数据分析等）。
 
 核心原则：
@@ -106,6 +107,7 @@ export function buildDecomposeTreeMessages(params: {
    - \`"conflict"\`（互斥）：A 与 B 属于路线二选一或互斥方案
    - \`"sync"\`（联动）：A 与 B 双向协同交互
 
+请给每个节点提供 criteria 字符串数组，列出 1–3 条可测试的验收标准。保留已有节点 ID 和用户决策，禁止改写锁定节点，禁止重新加入明确排除项。
 严格按以下两段分隔符输出：
 
 ${THINKING_DELIMITER}
@@ -177,7 +179,7 @@ export function buildExpandNodeMessages(params: {
   const skillsBlock = formatActiveSkillsBlock(params.activeSkills ?? []);
   const limitsBlock = formatLimitsBlock(params.limits);
 
-  const system = `你是 Prompt Mama 的「节点动态细分引擎」。
+  const system = `你是 promptree 的「节点动态细分引擎」。
 用户在任务树中选中了某一个具体节点，请你结合「总体任务 + 整棵树已有上下文 + 该节点位置」，**自由决定最适合这个节点的细分方向与子节点数量**，向右拆出更具体、互不重叠的下一级子模块。
 
 要求：
@@ -185,6 +187,7 @@ export function buildExpandNodeMessages(params: {
 2. 每个子节点 \`label\` 清晰直观，且自带可直接落地的专属 \`prompt\`。
 3. 已有子项不要重复；核心推荐项设 \`"checked": true\`，其余 \`"checked": false\`。
 
+请给每个节点提供 criteria 字符串数组，列出 1–3 条可测试的验收标准。保留已有节点 ID 和用户决策，禁止改写锁定节点，禁止重新加入明确排除项。
 严格按以下两段分隔符输出：
 
 ${THINKING_DELIMITER}
@@ -256,9 +259,10 @@ export function buildRefineTreeMessages(params: {
   const skillsBlock = formatActiveSkillsBlock(params.activeSkills ?? []);
   const limitsBlock = formatLimitsBlock(params.limits);
 
-  const system = `你是 Prompt Mama 的「需求树动态调整专家」。
+  const system = `你是 promptree 的「需求树动态调整专家」。
 用户对当前已拆解的需求树提出了一条新的修改或补充想法。请你思考它对整体设计的影响，**保留用户已勾选的核心结构与每个节点的专属 prompt**，同时按用户最新要求修改、替换或新增对应模块、子节点与跨模块关系（relations），输出更新后的完整需求树。
 
+请给每个节点提供 criteria 字符串数组，列出 1–3 条可测试的验收标准。保留已有节点 ID 和用户决策，禁止改写锁定节点，禁止重新加入明确排除项。
 严格按以下两段分隔符输出：
 
 ${THINKING_DELIMITER}
@@ -337,7 +341,7 @@ export function buildComposePromptMessages(params: {
   const skillsBlock = formatActiveSkillsBlock(params.activeSkills ?? []);
   const limitsBlock = formatLimitsBlock(params.limits);
 
-  const system = `你是 Prompt Mama 的「高精度工程提示词合成器」。
+  const system = `你是 promptree 的「高精度工程提示词合成器」。
 用户已经通过树状拆解与自由点菜组合，精确敲定了自己要的功能模块、交互细节与边界。
 请把这份已确认的需求树，编织成一份**结构严密、消除模块冲突、可直接粘贴给顶级昂贵编码模型（Claude Opus / Sonnet / Codex / Cursor）一次性落地执行**的高质量 Prompt / Spec。
 
@@ -353,6 +357,7 @@ export function buildComposePromptMessages(params: {
     `【用户已勾选组合的完整需求树】\n${selectedOutline || '（暂未勾选，请按原始目标生成精炼规格）'}`,
   ];
 
+  userParts.push(decisionConstraints(params.tree, params.relations ?? []));
   if (selectedRelations) {
     userParts.push(`【模块间已确认的依赖 / 数据流 / 互斥 / 联动关系】\n${selectedRelations}`);
   }
@@ -397,7 +402,7 @@ export function buildEnrichNodePromptMessages(params: {
   const skillsBlock = formatActiveSkillsBlock(params.activeSkills ?? []);
   const limitsBlock = formatLimitsBlock(params.limits);
 
-  const system = `你是 Prompt Mama 的「单模块提示词精修专家」。
+  const system = `你是 promptree 的「单模块提示词精修专家」。
 用户选中了产品需求树中的某一个具体模块，请你把它的专属提示词写得更细、更扎实、更可直接交付给顶级编码模型（Claude / Codex / Cursor）单独开发。
 
 要求：

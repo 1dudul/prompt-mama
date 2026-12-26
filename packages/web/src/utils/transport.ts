@@ -3,10 +3,10 @@ import {
   LlmClient,
   type HttpProxyRequest,
   type LlmTransport,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 
 function createElectronIpcTransport(): LlmTransport {
-  const bridge = window.promptMama!;
+  const bridge = window.promptree!;
   return {
     async requestJson(req: HttpProxyRequest) {
       return bridge.httpRequest(req);
@@ -67,7 +67,7 @@ function createElectronIpcTransport(): LlmTransport {
 }
 
 export function createAppLlmClient(): LlmClient {
-  if (typeof window !== 'undefined' && window.promptMama?.isElectron) {
+  if (typeof window !== 'undefined' && window.promptree?.isElectron) {
     return new LlmClient(createElectronIpcTransport());
   }
   return new LlmClient(createBrowserFetchTransport());

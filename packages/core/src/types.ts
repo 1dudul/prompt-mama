@@ -46,10 +46,23 @@ export interface ChatMessage {
   content: string;
 }
 
-/**
- * Recursive node in the AI-decomposed interactive feature / design tree.
- */
+export type Decision = 'auto' | 'locked' | 'excluded' | 'undecided';
+export type TaskStatus = 'todo' | 'running' | 'blocked' | 'review' | 'accepted';
+export interface TaskEvent {
+  at: number;
+  actor: string;
+  message: string;
+  status?: TaskStatus;
+  files?: string[];
+}
 export interface FeatureNode {
+  decision?: Decision;
+  status?: TaskStatus;
+  assignee?: string;
+  criteria?: string[];
+  files?: string[];
+  history?: TaskEvent[];
+  originalPrompt?: string;
   id: string;
   label: string;
   note?: string;
@@ -207,12 +220,12 @@ export interface SavedTemplate {
 }
 
 /**
- * Shared state snapshot written atomically to ~/.prompt-mama/state.json
+ * Shared state snapshot written atomically to ~/.promptree/state.json
  * so the local MCP server and external AI coding agents (Cursor, Claude Code, Codex)
  * can read & update the live prompt tree in real time.
  */
 export interface McpSharedState {
-  schema: 'prompt-mama-mcp-state/v1';
+  schema: 'promptree-mcp-state/v1';
   updatedAt: number;
   updatedBy: 'desktop' | 'mcp';
   activeSessionId: string;

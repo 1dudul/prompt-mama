@@ -41,12 +41,13 @@ async function waitForServer(url, timeoutMs = 30000) {
 }
 
 async function main() {
-  console.log('[Prompt Mama] Building @prompt-mama/core & desktop main process...');
-  await runStep('pnpm', ['--filter', '@prompt-mama/core', 'build'], rootDir);
-  await runStep('pnpm', ['--filter', '@prompt-mama/desktop', 'build'], rootDir);
+  console.log('[promptree] Building @promptree/core & desktop main process...');
+  await runStep('pnpm', ['--filter', '@promptree/core', 'build'], rootDir);
+  await runStep('pnpm', ['--filter', '@promptree/mcp', 'build'], rootDir);
+  await runStep('pnpm', ['--filter', '@promptree/desktop', 'build'], rootDir);
 
-  console.log('[Prompt Mama] Starting Vite dev server...');
-  const viteProc = spawn('pnpm', ['--filter', '@prompt-mama/web', 'dev'], {
+  console.log('[promptree] Starting Vite dev server...');
+  const viteProc = spawn('pnpm', ['--filter', '@promptree/web', 'dev'], {
     cwd: rootDir,
     stdio: 'inherit',
     shell: process.platform === 'win32',
@@ -54,13 +55,13 @@ async function main() {
 
   try {
     await waitForServer(DEV_URL);
-    console.log('[Prompt Mama] Launching Electron desktop window...');
+    console.log('[promptree] Launching Electron desktop window...');
     const electronProc = spawn(electronBin, ['.'], {
       cwd: desktopDir,
       stdio: 'inherit',
       env: {
         ...process.env,
-        PROMPT_MAMA_DEV_URL: DEV_URL,
+        PROMPTREE_DEV_URL: DEV_URL,
       },
     });
 

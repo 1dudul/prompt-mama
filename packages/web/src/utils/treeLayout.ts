@@ -1,4 +1,4 @@
-import type { FeatureNode, NodeRelation, RelationType } from '@prompt-mama/core';
+import type { FeatureNode, NodeRelation, RelationType } from '@promptree/core';
 
 export interface PositionedRelationEdge {
   id: string;

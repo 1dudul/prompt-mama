@@ -1,19 +1,30 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   FileText,
   FolderOpen,
+  GitBranch,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-vue-next';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
+import { useSession } from '@/composables/useSession';
+import { useSettings } from '@/composables/useSettings';
+import { sharedLlmClient } from '@/utils/transport';
+import {
+  buildLocalProjectTree, buildProjectAnalysis, isSourceFile, parseProjectAnalysis,
+} from '@promptree/core';
 
-const { t } = useI18n();
+const { locale, t } = useI18n();
+const { settings, hasValidModelConfig } = useSettings();
+const { importProjectTree } = useSession();
+const en = computed(() => locale.value === 'en');
 
-defineProps<{
+const props = defineProps<{
   open: boolean;
 }>();
 
@@ -32,19 +43,69 @@ const {
   rescanWorkspace,
   loadFromBrowserFiles,
   toggleFileInclusion,
+  readSourceFiles,
+  readingFiles,
   clearWorkspace,
 } = useWorkspace();
 
 const fileQuery = ref('');
 const folderInputRef = ref<HTMLInputElement | null>(null);
+const mapping = ref<'local' | 'ai' | null>(null);
+const mapError = ref('');
+const sourceCount = computed(() => workspace.value?.files.filter(f => isSourceFile(f.path)).length ?? 0);
+const excerptCount = computed(() => workspace.value?.files.filter(f => f.included && f.content?.trim()).length ?? 0);
+let controller: AbortController | undefined;
+
+watch([() => props.open, workspace], () => {
+  controller?.abort();
+  fileQuery.value = '';
+  mapError.value = '';
+});
+
+async function generateTree(mode: 'local' | 'ai') {
+  const ctx = workspace.value;
+  if (!ctx || mapping.value || isScanning.value || readingFiles.value) return;
+  mapping.value = mode;
+  mapError.value = '';
+  controller = new AbortController();
+  const signal = controller.signal;
+  try {
+    let result;
+    if (mode === 'local') {
+      result = buildLocalProjectTree(await readSourceFiles(ctx, signal), locale.value);
+    } else {
+      if (!hasValidModelConfig()) {
+        throw new Error(en.value ? 'Set up a model in Settings first.' : '请先在设置里配置模型。');
+      }
+      const { messages, paths } = buildProjectAnalysis(ctx.files, locale.value);
+      if (!paths.length) throw new Error(en.value ? 'Select readable files.' : '请勾选有可读内容的文件。');
+      const output = await sharedLlmClient.stream(settings.model, messages, { signal, onChunk: () => {} });
+      result = parseProjectAnalysis(output, paths);
+    }
+    if (signal.aborted || ctx !== workspace.value) return;
+    if (!result.nodes.length) {
+      throw new Error(en.value
+        ? 'No features with matching source paths. Select relevant files and retry.'
+        : '未找到有文件依据的功能，请勾选相关源码后重试。');
+    }
+    const title = ctx.name + (en.value ? ' · Project map' : ' · 项目地图');
+    const goal = en.value
+      ? 'Review existing behavior in ' + ctx.name + '. Verify against source files before proposing changes.'
+      : '梳理 ' + ctx.name + ' 的现有功能。先对照源文件核实，再提出修改建议。';
+    importProjectTree(title, goal, result.nodes, result.relations);
+    emit('close');
+  } catch (err) {
+    if (!signal.aborted) mapError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    mapping.value = null;
+    controller = undefined;
+  }
+}
 
 const filteredFiles = computed(() => {
   if (!workspace.value) return [];
   const q = fileQuery.value.trim().toLowerCase();
-  if (!q) return workspace.value.files.slice(0, 120);
-  return workspace.value.files
-    .filter((f) => f.path.toLowerCase().includes(q))
-    .slice(0, 120);
+  return workspace.value.files.filter((f) => f.path.toLowerCase().includes(q));
 });
 
 async function handlePickFolder() {
@@ -75,7 +136,7 @@ function handleBrowserFolderChange(e: Event) {
         class="w-full max-w-2xl max-h-[80vh] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl flex flex-col overflow-hidden"
       >
         <div
-          class="px-5 h-12 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3"
+          class="px-5 h-12 shrink-0 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3"
         >
           <span class="text-[13px] font-medium text-[var(--text-primary)]">{{ t('ws.title') }}</span>
           <button
@@ -102,7 +163,7 @@ function handleBrowserFolderChange(e: Event) {
             <div class="flex items-center gap-2">
               <button
                 type="button"
-                :disabled="isScanning"
+                :disabled="isScanning || !!mapping"
                 class="h-8 px-3 rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)] text-xs font-medium flex items-center gap-1.5"
                 @click="handlePickFolder"
               >
@@ -113,9 +174,9 @@ function handleBrowserFolderChange(e: Event) {
               <button
                 v-if="workspace && isElectron"
                 type="button"
-                :disabled="isScanning"
+                :disabled="isScanning || !!mapping"
                 class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)]"
-                title="重新扫描"
+                :title="en ? 'Rescan' : '重新扫描'"
                 @click="rescanWorkspace"
               >
                 <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isScanning }" />
@@ -125,7 +186,8 @@ function handleBrowserFolderChange(e: Event) {
                 v-if="workspace"
                 type="button"
                 class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-rose-400 flex items-center justify-center text-[var(--text-muted)] hover:text-rose-500"
-                title="卸载"
+                :disabled="isScanning || !!mapping"
+                :title="en ? 'Remove workspace' : '卸载'"
                 @click="clearWorkspace"
               >
                 <Trash2 class="w-3.5 h-3.5" />
@@ -133,7 +195,7 @@ function handleBrowserFolderChange(e: Event) {
             </div>
 
             <span v-if="workspace" class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-              {{ includedFileCount }} 文件 · ~{{ estimatedContextTokens }} tok
+              {{ includedFileCount }} / {{ workspace.files.length }} {{ en ? 'files selected' : '个文件已勾选' }} · ~{{ estimatedContextTokens }} tok
             </span>
           </div>
 
@@ -155,10 +217,10 @@ function handleBrowserFolderChange(e: Event) {
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <pre
-                class="h-60 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
+                class="hidden md:block h-60 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]"
               >{{ workspace.treeText }}</pre>
 
-              <div class="flex flex-col space-y-2">
+              <div class="flex flex-col space-y-2 min-w-0">
                 <div class="relative">
                   <Search
                     class="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2"
@@ -182,6 +244,7 @@ function handleBrowserFolderChange(e: Event) {
                     <input
                       type="checkbox"
                       :checked="file.included"
+                      :disabled="!!mapping || isScanning"
                       class="rounded accent-[var(--text-primary)] shrink-0"
                       @change="toggleFileInclusion(file.path)"
                     />
@@ -193,6 +256,25 @@ function handleBrowserFolderChange(e: Event) {
                 </div>
               </div>
             </div>
+
+            <section class="border-t border-[var(--border-hairline)] pt-4 space-y-3 text-xs text-[var(--text-secondary)]">
+              <h3 class="font-semibold text-[13px] text-[var(--text-primary)]">
+                {{ en ? 'Create a project map in a new session' : '从代码建树 · 新建会话' }}
+              </h3>
+              <div class="flex items-center flex-wrap gap-2">
+                <button type="button" class="map-action" :disabled="!!mapping || isScanning || !!readingFiles || !sourceCount" @click="generateTree('local')">
+                  <GitBranch class="size-3.5" />{{ en ? 'Map locally' : '本地建树' }} · {{ sourceCount }}
+                </button>
+                <p class="flex-1 min-w-[190px]">{{ en ? 'Scan all detected source files for symbols and imports on this device.' : '在本机分析扫描到的全部源文件，按目录整理符号与引用关系。' }}</p>
+              </div>
+              <div class="flex items-center flex-wrap gap-2">
+                <button type="button" class="map-action" :disabled="!!mapping || isScanning || !!readingFiles || !excerptCount" @click="generateTree('ai')">
+                  <Sparkles class="size-3.5 text-[var(--accent-cheap)]" />{{ en ? 'Infer with AI' : 'AI 归纳' }} · {{ excerptCount }}
+                </button>
+                <p class="flex-1 min-w-[190px] break-words">{{ en ? 'Send selected excerpts and relative paths to the configured model to infer features.' : '将勾选文件的内容片段和相对路径发送给当前模型，归纳现有功能。' }}</p>
+              </div>
+              <p v-if="mapError" role="alert" class="text-rose-600 break-words">{{ mapError }}</p>
+            </section>
           </template>
 
           <div
@@ -204,17 +286,29 @@ function handleBrowserFolderChange(e: Event) {
         </div>
 
         <div
-          class="px-5 py-3 border-t border-[var(--border-hairline)] flex items-center justify-end"
+          class="px-5 py-3 shrink-0 border-t border-[var(--border-hairline)] flex items-center justify-end gap-3"
         >
+          <span v-if="mapping" role="status" class="text-xs flex items-center gap-2 text-[var(--text-secondary)]">
+            <RefreshCw class="size-3.5 animate-spin" /> {{ en ? 'Mapping project…' : '正在生成项目地图…' }}
+          </span>
           <button
             type="button"
             class="h-8 px-4 rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)] text-xs font-medium"
-            @click="emit('close')"
+            @click="mapping ? controller?.abort() : emit('close')"
           >
-            {{ t('settings.done') }}
+            {{ mapping ? (en ? 'Cancel' : '取消') : t('settings.done') }}
           </button>
         </div>
       </div>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.map-action {
+  @apply inline-flex justify-center items-center gap-1.5 h-8 w-36 rounded-lg border font-medium disabled:opacity-50;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.map-action:enabled:hover { background: var(--bg-subtle); }
+</style>

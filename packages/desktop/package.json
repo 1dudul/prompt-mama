@@ -1,10 +1,10 @@
 {
-  "name": "@prompt-mama/desktop",
+  "name": "@promptree/desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Prompt Mama desktop application — visual prompt tree clarifier and local MCP server for Vibe Coding",
-  "author": "Prompt Mama Contributors",
-  "repository": "https://github.com/1dudul/prompt-mama.git",
+  "description": "promptree desktop application for visual requirements, task tracking and local MCP coordination",
+  "author": "promptree Contributors",
+  "repository": "https://github.com/1dudul/promptree.git",
   "main": "./dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -17,7 +17,7 @@
     "dist:linux": "pnpm build && electron-builder --config electron-builder.yml --linux --publish never"
   },
   "dependencies": {
-    "@prompt-mama/core": "workspace:*"
+    "@promptree/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

@@ -154,7 +154,7 @@ export async function scanWorkspaceDirectory(
         await walk(path.join(currentDir, entry.name), depth + 1);
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase();
-        if (BINARY_EXTS.has(ext)) continue;
+        if (BINARY_EXTS.has(ext) || /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc)$|\.(?:pem|key|pfx)$/i.test(entry.name)) continue;
 
         const fullPath = path.join(currentDir, entry.name);
         const relPath = toPosix(path.relative(resolvedRoot, fullPath));
@@ -183,7 +183,7 @@ export async function scanWorkspaceDirectory(
         files.push({
           path: relPath,
           size,
-          included: isKey,
+          included: content !== undefined,
           content,
           isKeyFile: isKey,
         });
@@ -214,14 +214,11 @@ export async function readSafeWorkspaceFile(
   rootPath: string,
   relativePath: string
 ): Promise<string | null> {
-  const resolvedRoot = path.resolve(rootPath);
-  const target = path.resolve(resolvedRoot, relativePath);
-
-  if (!target.startsWith(resolvedRoot + path.sep) && target !== resolvedRoot) {
-    throw new Error('拒绝读取工作区之外的路径');
-  }
-
   try {
+    const resolvedRoot = await fs.realpath(rootPath);
+    const target = await fs.realpath(path.resolve(resolvedRoot, relativePath));
+    const rel = path.relative(resolvedRoot, target);
+    if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) return null;
     const stat = await fs.stat(target);
     if (!stat.isFile()) return null;
     if (stat.size > MAX_READ_FILE_BYTES) {

@@ -1,8 +1,8 @@
 import { computed, ref, watch } from 'vue';
-import { BUILTIN_SKILLS, type SkillDefinition } from '@prompt-mama/core';
+import { BUILTIN_SKILLS, type SkillDefinition } from '@promptree/core';
 
-const STORAGE_KEY = 'prompt_mama_active_skills_v1';
-const CUSTOM_SKILLS_KEY = 'prompt_mama_custom_skills_v1';
+const STORAGE_KEY = 'promptree_active_skills_v1';
+const CUSTOM_SKILLS_KEY = 'promptree_custom_skills_v1';
 
 function loadActiveSkillIds(): string[] {
   try {
@@ -49,12 +49,12 @@ watch(
 );
 
 async function refreshSkills(): Promise<number> {
-  if (!window.promptMama?.loadLocalSkills) {
+  if (!window.promptree?.loadLocalSkills) {
     return availableSkills.value.length;
   }
   isRefreshingSkills.value = true;
   try {
-    const localList = await window.promptMama.loadLocalSkills();
+    const localList = await window.promptree.loadLocalSkills();
     const byName = new Map<string, SkillDefinition>();
     for (const s of localList) byName.set(s.name, s);
     for (const b of BUILTIN_SKILLS) {
@@ -99,8 +99,8 @@ export function useSkills() {
   }): Promise<SkillDefinition | null> {
     if (!input.name.trim() || !input.content.trim()) return null;
 
-    if (window.promptMama?.saveCustomSkill) {
-      const saved = await window.promptMama.saveCustomSkill(input);
+    if (window.promptree?.saveCustomSkill) {
+      const saved = await window.promptree.saveCustomSkill(input);
       await refreshSkills();
       if (!activeSkillIds.value.includes(saved.id)) {
         activeSkillIds.value.push(saved.id);

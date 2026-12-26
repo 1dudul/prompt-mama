@@ -8,3 +8,5 @@ export * from './diff.js';
 export * from './export.js';
 export * from './skills.js';
 export * from './llm-client.js';
+export * from './reverse.js';
+export * from './graph.js';

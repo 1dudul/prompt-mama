@@ -1,5 +1,7 @@
 import { computed, ref, watch } from 'vue';
 import {
+  allNodes, decisionConstraints, effectivePrompt, nodePath, protectedPath,
+  reconcileTree, recordEvent, setChecked, validateTree, impactOf,
   applyPromptVariables,
   assemblePromptFromTree,
   buildComposePromptMessages,
@@ -29,14 +31,14 @@ import {
   type RelationType,
   type SavedTemplate,
   type SessionRecord,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 import { sharedLlmClient } from '@/utils/transport';
 import { useSettings } from './useSettings';
 import { useWorkspace } from './useWorkspace';
 import { useSkills } from './useSkills';
 
-const SESSIONS_KEY = 'prompt_mama_sessions_v7';
-const TEMPLATES_KEY = 'prompt_mama_templates_v1';
+const SESSIONS_KEY = 'promptree_sessions_v7';
+const TEMPLATES_KEY = 'promptree_templates_v1';
 
 function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -95,6 +97,8 @@ const activeSessionId = ref<string>(sessions.value[0].id);
 const selectedNodeId = ref<string | null>(null);
 const variableValues = ref<Record<string, string>>({});
 
+// Stream previews stay out of persisted sessions and the MCP execution queue.
+const previewTree = ref<FeatureNode[]>([]);
 const isDecomposing = ref(false);
 const expandingNodeId = ref<string | null>(null);
 const enrichingNodeId = ref<string | null>(null);
@@ -141,20 +145,27 @@ function detachNodeFromTree(nodes: FeatureNode[], targetId: string): FeatureNode
   return null;
 }
 
+watch(() => {
+  const s = sessions.value.find(item => item.id === activeSessionId.value);
+  return [s, s?.rawInput] as const;
+}, ([session, raw], [previous, old]) => {
+  if (session && previous === session && raw !== old && session.tree.length) session.treeDirty = true;
+}, { flush: 'sync' });
 let activeAbortController: AbortController | null = null;
 let mcpSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let mcpListenerBound = false;
 let suppressNextMcpSync = false;
+let seenMcpTimestamp = 0;
 
 function scheduleMcpSync(
   ws: { rootPath: string; name: string; detectedStack: string[] } | null
 ) {
-  if (!window.promptMama?.syncMcpState || suppressNextMcpSync) return;
+  if (!window.promptree?.syncMcpState || suppressNextMcpSync) return;
   if (mcpSyncTimer) clearTimeout(mcpSyncTimer);
   mcpSyncTimer = setTimeout(() => {
     const payload: McpSharedState = {
-      schema: 'prompt-mama-mcp-state/v1',
-      updatedAt: Date.now(),
+      schema: 'promptree-mcp-state/v1',
+      updatedAt: seenMcpTimestamp,
       updatedBy: 'desktop',
       activeSessionId: activeSessionId.value,
       variableValues: { ...variableValues.value },
@@ -168,7 +179,9 @@ function scheduleMcpSync(
       sessions: JSON.parse(JSON.stringify(sessions.value.slice(0, 50))) as SessionRecord[],
       templates: JSON.parse(JSON.stringify(savedTemplates.value.slice(0, 60))) as SavedTemplate[],
     };
-    void window.promptMama?.syncMcpState(payload).catch(() => {});
+    void window.promptree?.syncMcpState(payload).catch((err) => {
+      errorMessage.value = 'MCP sync · ' + String(err);
+    });
   }, 240);
 }
 
@@ -178,7 +191,7 @@ watch(
     try {
       localStorage.setItem(SESSIONS_KEY, JSON.stringify(val.slice(0, 50)));
     } catch {
-      // ignore quota
+      errorMessage.value = 'Storage full · 请立即导出备份 / Export a backup before closing';
     }
   },
   { deep: true }
@@ -190,33 +203,11 @@ watch(
     try {
       localStorage.setItem(TEMPLATES_KEY, JSON.stringify(val.slice(0, 60)));
     } catch {
-      // ignore quota
+      errorMessage.value = 'Storage full · 请立即导出备份 / Export a backup before closing';
     }
   },
   { deep: true }
 );
-
-function setSubtreeChecked(node: FeatureNode, checked: boolean) {
-  node.checked = checked;
-  for (const child of node.children) {
-    setSubtreeChecked(child, checked);
-  }
-}
-
-function toggleNodeInTree(nodes: FeatureNode[], targetId: string): boolean {
-  for (const node of nodes) {
-    if (node.id === targetId) {
-      setSubtreeChecked(node, !node.checked);
-      return true;
-    }
-    if (node.children.length > 0 && toggleNodeInTree(node.children, targetId)) {
-      const anyChecked = node.children.some((c) => c.checked);
-      node.checked = anyChecked;
-      return true;
-    }
-  }
-  return false;
-}
 
 function removeNodeFromTree(nodes: FeatureNode[], targetId: string): boolean {
   const idx = nodes.findIndex((n) => n.id === targetId);
@@ -254,7 +245,7 @@ export function useSession() {
   const { workspace } = useWorkspace();
   const { activeSkills } = useSkills();
 
-  if (!mcpListenerBound && window.promptMama?.syncMcpState) {
+  if (!mcpListenerBound && window.promptree?.syncMcpState) {
     mcpListenerBound = true;
     watch(
       [sessions, activeSessionId, savedTemplates, variableValues, workspace],
@@ -264,11 +255,18 @@ export function useSession() {
       { deep: true, immediate: true }
     );
 
-    window.promptMama.onMcpExternalState?.((incoming) => {
+    window.promptree.onMcpExternalState?.((incoming) => {
       if (!incoming || !Array.isArray(incoming.sessions) || incoming.sessions.length === 0) {
         return;
       }
+      if (incoming.updatedAt <= seenMcpTimestamp) return;
+      seenMcpTimestamp = incoming.updatedAt;
+      if (mcpSyncTimer) clearTimeout(mcpSyncTimer);
+      stopActiveRequest();
+      undoMap.value = {};
+      redoMap.value = {};
       suppressNextMcpSync = true;
+      variableValues.value = incoming.variableValues ?? {};
       sessions.value = incoming.sessions.map((item) => ({ ...createBlankSession(), ...item }));
       if (incoming.activeSessionId) {
         activeSessionId.value = incoming.activeSessionId;
@@ -276,9 +274,7 @@ export function useSession() {
       if (Array.isArray(incoming.templates)) {
         savedTemplates.value = incoming.templates;
       }
-      setTimeout(() => {
-        suppressNextMcpSync = false;
-      }, 300);
+      queueMicrotask(() => { suppressNextMcpSync = false; });
       notify(settings.locale === 'en' ? 'Tree updated via MCP' : 'MCP 客户端已更新需求树');
     });
   }
@@ -296,12 +292,13 @@ export function useSession() {
     return findNodePath(activeSession.value.tree, selectedNodeId.value);
   });
 
+  const currentPrompt = computed(() => effectivePrompt(activeSession.value));
   const detectedVariables = computed(() =>
-    extractPromptVariables(activeSession.value.finalPrompt)
+    extractPromptVariables(currentPrompt.value)
   );
 
   const resolvedFinalPrompt = computed(() =>
-    applyPromptVariables(activeSession.value.finalPrompt, variableValues.value)
+    applyPromptVariables(currentPrompt.value, variableValues.value)
   );
 
   const finalPromptTokens = computed(() =>
@@ -364,6 +361,7 @@ export function useSession() {
   }
 
   function createSession(templateId: PromptTemplateId = 'feature') {
+    stopActiveRequest();
     const s = createBlankSession(templateId);
     s.title = settings.locale === 'en' ? 'New Task' : '新需求';
     sessions.value.unshift(s);
@@ -374,7 +372,15 @@ export function useSession() {
     return s;
   }
 
+  function importProjectTree(title: string, rawInput: string, tree: FeatureNode[], relations: NodeRelation[]) {
+    const session = createSession();
+    Object.assign(session, { title, rawInput, tree, relations, treeDirty: true });
+    selectedNodeId.value = tree[0]?.id ?? null;
+    instantAssemblePrompt();
+  }
+
   function selectSession(id: string) {
+    stopActiveRequest();
     activeSessionId.value = id;
     selectedNodeId.value = null;
     errorMessage.value = '';
@@ -409,7 +415,7 @@ export function useSession() {
 
   function saveCurrentAsTemplate(customName?: string) {
     const s = activeSession.value;
-    if (!s.finalPrompt.trim() && s.tree.length === 0) {
+    if (!effectivePrompt(s).trim() && s.tree.length === 0) {
       notify(settings.locale === 'en' ? 'Nothing to save yet' : '当前没有可保存的内容');
       return;
     }
@@ -421,7 +427,7 @@ export function useSession() {
       rawInput: s.rawInput,
       tree: JSON.parse(JSON.stringify(s.tree)) as FeatureNode[],
       relations: JSON.parse(JSON.stringify(s.relations ?? [])) as NodeRelation[],
-      finalPrompt: s.finalPrompt,
+      finalPrompt: effectivePrompt(s),
     };
     savedTemplates.value.unshift(tpl);
     notify(settings.locale === 'en' ? `Saved template "${name}"` : `已存为模板「${name}」`);
@@ -434,6 +440,11 @@ export function useSession() {
     s.title = tpl.name;
     s.rawInput = tpl.rawInput;
     s.tree = JSON.parse(JSON.stringify(tpl.tree)) as FeatureNode[];
+    for (const node of allNodes(s.tree)) {
+      delete node.assignee;
+      delete node.history;
+      delete node.status;
+    }
     s.relations = JSON.parse(JSON.stringify(tpl.relations)) as NodeRelation[];
     s.finalPrompt = tpl.finalPrompt;
     if (tpl.finalPrompt.trim()) {
@@ -455,14 +466,14 @@ export function useSession() {
 
   function exportSessionsBackup() {
     const payload = {
-      schema: 'prompt-mama-backup/v1',
+      schema: 'promptree-backup/v1',
       exportedAt: new Date().toISOString(),
       sessions: sessions.value,
       templates: savedTemplates.value,
     };
     const stamp = new Date().toISOString().slice(0, 10);
     triggerDownload(
-      `prompt-mama-backup-${stamp}.json`,
+      `promptree-backup-${stamp}.json`,
       'application/json;charset=utf-8',
       JSON.stringify(payload, null, 2)
     );
@@ -538,6 +549,7 @@ export function useSession() {
     if (found) {
       s.activeVersionId = found.id;
       s.finalPrompt = found.content;
+      s.treeDirty = false;
     }
   }
 
@@ -547,6 +559,7 @@ export function useSession() {
       activeAbortController = null;
     }
     isDecomposing.value = false;
+    previewTree.value = [];
     expandingNodeId.value = null;
     enrichingNodeId.value = null;
     isComposing.value = false;
@@ -556,13 +569,95 @@ export function useSession() {
     selectedNodeId.value = nodeId;
   }
 
-  function updateNodePrompt(nodeId: string, prompt: string) {
-    const found = findNodePath(activeSession.value.tree, nodeId);
-    if (found) {
-      found.node.prompt = prompt;
-      activeSession.value.treeDirty = true;
-      activeSession.value.updatedAt = Date.now();
+  function isProtected(id: string, includeChildren = false) {
+    const tree = activeSession.value.tree;
+    const node = findNodePath(tree, id)?.node;
+    if (protectedPath(tree, id) || (includeChildren && node &&
+      allNodes(node.children).some(n => n.decision && n.decision !== 'auto'))) {
+      notify(settings.locale === 'en' ? 'Unlock the decision in Workbench first' : '请先在工作台解除受保护的决策');
+      return true;
     }
+    return false;
+  }
+
+  function invalidateAcceptance(node: FeatureNode) {
+    const s = activeSession.value;
+    for (const target of [node, ...impactOf(s.tree, s.relations, node.id)]) {
+      if (target.status !== 'accepted') continue;
+      target.status = 'todo';
+      recordEvent(target, 'promptree', settings.locale === 'en' ? 'Specification changed: ' + node.label : '需求变更，需重新验收 · ' + node.label);
+    }
+  }
+
+  function updateTask(id: string, patch: Partial<FeatureNode>, message?: string) {
+    const s = activeSession.value;
+    const path = nodePath(s.tree, id);
+    const node = path.pop();
+    if (!node) return;
+    const en = settings.locale === 'en';
+    if ((patch.decision || patch.criteria) && path.some(n => n.decision && n.decision !== 'auto')) {
+      notify(en ? 'Unlock the parent first' : '请先解锁父节点');
+      return;
+    }
+    if (patch.criteria && isProtected(id)) return;
+    if (['excluded','undecided'].includes(patch.decision ?? '') &&
+        allNodes(node.children).some(n => n.decision === 'locked')) {
+      notify(en ? 'Unlock descendants first' : '请先解锁已确认的子节点');
+      return;
+    }
+    if (patch.status === 'accepted' && (!node.checked ||
+      node.children.some(c => c.checked && c.status !== 'accepted') ||
+      validateTree(s.tree,s.relations).some(i => i.from === node || (i.type === 'conflict' && i.to === node)) ||
+      s.relations.some(r => r.fromId === id && r.type === 'depends' && findNodePath(s.tree,r.toId)?.node.status !== 'accepted'))) {
+      notify(en ? 'Resolve issues and accept prerequisites first' : '请先解决冲突并验收前置任务和子模块');
+      return;
+    }
+    pushUndoSnapshot();
+    node.originalPrompt ??= node.prompt;
+    const changes: string[] = [];
+    if (patch.decision) {
+      node.decision = patch.decision;
+      if (node.decision === 'locked') {
+        node.checked = true;
+        path.forEach(n => { n.checked = true; });
+      } else if (node.decision !== 'auto') {
+        allNodes([node]).forEach(n => { n.checked = false; });
+        for (const p of path.reverse()) p.checked = p.children.some(n => n.checked);
+      }
+      changes.push((en ? 'Decision ' : '决策 ') + patch.decision);
+    }
+    if (patch.criteria) {
+      changes.push((node.criteria ?? []).join(' / ') + ' → ' + patch.criteria.join(' / '));
+      node.criteria = patch.criteria;
+    }
+    if (patch.files) {
+      node.files = patch.files;
+      changes.push(en ? 'Updated files' : '关联文件已更新');
+    }
+    if (patch.decision || patch.criteria || patch.files) s.treeDirty = true;
+    if (patch.criteria || !node.checked || (node.status === 'accepted' && patch.status && patch.status !== 'accepted')) invalidateAcceptance(node);
+    if (patch.status) node.status = patch.status;
+    if ('assignee' in patch) {
+      node.assignee = patch.assignee?.trim();
+      changes.push(node.assignee || (en ? 'Unassigned' : '已取消指派'));
+    }
+    if (message?.trim()) changes.push(message.trim());
+    recordEvent(node, en ? 'You' : '用户', changes.join(' · ') || (en ? 'Status updated' : '更新状态'));
+    s.updatedAt = Date.now();
+  }
+
+  function updateNodePrompt(nodeId: string, prompt: string, actor = 'User') {
+    const found = findNodePath(activeSession.value.tree, nodeId);
+    if (!found || found.node.prompt === prompt || isProtected(nodeId)) return;
+    pushUndoSnapshot();
+    const n = found.node;
+    n.originalPrompt ??= n.prompt;
+    const old = n.prompt;
+    n.prompt = prompt;
+    invalidateAcceptance(n);
+    recordEvent(n, actor, old + ' → ' + prompt);
+    activeSession.value.treeDirty = true;
+    activeSession.value.updatedAt = Date.now();
   }
 
   function missingApiMsg(): string {
@@ -574,7 +669,7 @@ export function useSession() {
   async function enrichNodePromptWithAi(nodeId: string, userInstruction?: string) {
     const s = activeSession.value;
     const found = findNodePath(s.tree, nodeId);
-    if (!found) return;
+    if (!found || isProtected(nodeId)) return;
     if (!hasValidModelConfig()) {
       errorMessage.value = missingApiMsg();
       return;
@@ -600,17 +695,13 @@ export function useSession() {
         activeSkills: activeSkills.value,
         limits: settings.decomposeLimits,
       });
-      found.node.prompt = '';
-
+      const before = found.node.prompt;
       activeAbortController = new AbortController();
       const fullText = await sharedLlmClient.stream(settings.model, messages, {
-        signal: activeAbortController.signal,
-        onChunk: (delta) => {
-          found.node.prompt += delta;
-        },
+        signal: activeAbortController.signal, onChunk: () => {},
       });
-      found.node.prompt = fullText.trim();
-      s.treeDirty = true;
+      if (s !== activeSession.value || before !== found.node.prompt || !fullText.trim()) return;
+      updateNodePrompt(nodeId, fullText.trim(), 'AI');
       notify(settings.locale === 'en' ? 'Module prompt refined' : '模块提示词已细化');
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -634,10 +725,12 @@ export function useSession() {
       found.node.prompt?.trim() || found.node.label,
       childOutline ? `\n### Sub-modules\n${childOutline}` : '',
     ].filter(Boolean);
+    for (const criterion of found.node.criteria ?? []) parts.push('- 验收：' + criterion);
+    parts.push(decisionConstraints(activeSession.value.tree, activeSession.value.relations));
     const payload = applyPromptVariables(parts.join('\n\n'), variableValues.value);
     try {
-      if (window.promptMama?.copyText) {
-        await window.promptMama.copyText(payload);
+      if (window.promptree?.copyText) {
+        await window.promptree.copyText(payload);
       } else {
         await navigator.clipboard.writeText(payload);
       }
@@ -653,11 +746,16 @@ export function useSession() {
 
   function toggleNodeCheck(nodeId: string) {
     const s = activeSession.value;
+    const n = findNodePath(s.tree, nodeId)?.node;
+    if (!n || isProtected(nodeId)) return;
     pushUndoSnapshot();
-    if (toggleNodeInTree(s.tree, nodeId)) {
-      s.treeDirty = true;
-      s.updatedAt = Date.now();
+    if (!setChecked(s.tree, nodeId, !n.checked)) {
+      notify(settings.locale === 'en' ? 'Locked items remain selected' : '已保留锁定的选项');
     }
+    invalidateAcceptance(n);
+    recordEvent(n, 'User', n.checked ? '✓ ' + n.label : '− ' + n.label);
+    s.treeDirty = true;
+    s.updatedAt = Date.now();
   }
 
   function toggleNodeExpand(nodeId: string) {
@@ -669,8 +767,10 @@ export function useSession() {
 
   function updateNodeLabel(nodeId: string, label: string, note?: string) {
     const found = findNodePath(activeSession.value.tree, nodeId);
-    if (found && label.trim()) {
+    if (found && label.trim() && !isProtected(nodeId)) {
       pushUndoSnapshot();
+      recordEvent(found.node, 'User', found.node.label + ' → ' + label.trim());
+      invalidateAcceptance(found.node);
       found.node.label = label.trim();
       if (note !== undefined) found.node.note = note.trim() || undefined;
       activeSession.value.treeDirty = true;
@@ -680,7 +780,7 @@ export function useSession() {
 
   function addNode(parentId: string | null, label: string) {
     const trimmed = label.trim();
-    if (!trimmed) return;
+    if (!trimmed || (parentId && isProtected(parentId))) return;
     const s = activeSession.value;
     pushUndoSnapshot();
     const newNode: FeatureNode = {
@@ -696,6 +796,8 @@ export function useSession() {
     } else {
       const found = findNodePath(s.tree, parentId);
       if (found) {
+        invalidateAcceptance(found.node);
+        for (const parent of nodePath(s.tree, parentId)) parent.checked = true;
         found.node.children.push(newNode);
         found.node.expanded = true;
         found.node.checked = true;
@@ -709,12 +811,13 @@ export function useSession() {
     if (!sourceId || sourceId === targetParentId) return false;
     const s = activeSession.value;
     const sourceFound = findNodePath(s.tree, sourceId);
-    if (!sourceFound) return false;
+    if (!sourceFound || isProtected(sourceId, true) || (targetParentId && isProtected(targetParentId))) return false;
     if (targetParentId && isDescendantNode(sourceFound.node, targetParentId)) {
       notify(settings.locale === 'en' ? 'Cannot drop into descendant' : '不能拖入自身的子节点');
       return false;
     }
     pushUndoSnapshot();
+    invalidateAcceptance(sourceFound.node);
     const detached = detachNodeFromTree(s.tree, sourceId);
     if (!detached) return false;
 
@@ -727,7 +830,8 @@ export function useSession() {
       } else {
         targetFound.node.children.push(detached);
         targetFound.node.expanded = true;
-        if (detached.checked) targetFound.node.checked = true;
+        invalidateAcceptance(targetFound.node);
+        if (detached.checked) for (const parent of nodePath(s.tree, targetParentId)) parent.checked = true;
       }
     }
     s.treeDirty = true;
@@ -749,7 +853,7 @@ export function useSession() {
   function setAllChecked(checked: boolean) {
     pushUndoSnapshot();
     for (const n of activeSession.value.tree) {
-      setSubtreeChecked(n, checked);
+      setChecked(activeSession.value.tree, n.id, checked);
     }
     activeSession.value.treeDirty = true;
     activeSession.value.updatedAt = Date.now();
@@ -757,7 +861,7 @@ export function useSession() {
 
   function instantAssemblePrompt() {
     const s = activeSession.value;
-    if (s.tree.length === 0) return;
+    if (s.tree.length === 0 && !s.treeDirty) return;
     const assembled = assemblePromptFromTree({
       rawInput: s.rawInput,
       nodes: s.tree,
@@ -786,6 +890,7 @@ export function useSession() {
     );
     if (dup) {
       if (label !== undefined) dup.label = label.trim() || undefined;
+      s.treeDirty = true;
       notify(settings.locale === 'en' ? 'Link updated' : '关系已更新');
       return;
     }
@@ -797,6 +902,8 @@ export function useSession() {
       label: label?.trim() || undefined,
     };
     s.relations.push(rel);
+    const source = findNodePath(s.tree, fromId)?.node;
+    if (source) invalidateAcceptance(source);
     s.treeDirty = true;
     s.updatedAt = Date.now();
     notify(settings.locale === 'en' ? 'Link created' : '已建立模块关系');
@@ -815,7 +922,7 @@ export function useSession() {
 
   function exportFormattedPrompt(format: ExportFormat = 'markdown') {
     const s = activeSession.value;
-    if (!s.finalPrompt.trim() && s.tree.length > 0) {
+    if (s.treeDirty || (!s.finalPrompt.trim() && s.tree.length > 0)) {
       instantAssemblePrompt();
     }
     if (!s.finalPrompt.trim() && format !== 'json') return;
@@ -836,7 +943,10 @@ export function useSession() {
 
   function deleteNode(nodeId: string) {
     const s = activeSession.value;
+    if (isProtected(nodeId, true)) return;
     pushUndoSnapshot();
+    const previous = findNodePath(s.tree, nodeId)?.node;
+    if (previous) invalidateAcceptance(previous);
     if (removeNodeFromTree(s.tree, nodeId)) {
       if (selectedNodeId.value === nodeId) selectedNodeId.value = null;
       s.relations = s.relations.filter(
@@ -880,6 +990,7 @@ export function useSession() {
 
       activeAbortController = new AbortController();
       let buffer = '';
+      const initial = !s.tree.length;
       let lastPartialAt = 0;
       let lastNodeTotal = 0;
       const fullText = await sharedLlmClient.stream(settings.model, messages, {
@@ -888,19 +999,20 @@ export function useSession() {
           buffer += delta;
           liveThinking.value = extractLiveThinking(buffer, TREE_JSON_DELIMITER);
           const now = Date.now();
-          if (now - lastPartialAt >= 180 && buffer.includes(TREE_JSON_DELIMITER)) {
+          if (initial && now - lastPartialAt >= 180 && buffer.includes(TREE_JSON_DELIMITER)) {
             lastPartialAt = now;
             const partialNodes = parsePartialTreeNodes(buffer);
             const partialTotal = countCheckedNodes(partialNodes).total;
             if (partialTotal > lastNodeTotal) {
               lastNodeTotal = partialTotal;
-              s.tree = partialNodes;
+              previewTree.value = partialNodes;
             }
           }
         },
       });
 
-      const parsed = parseTreeDecomposeOutput(fullText);
+      if (activeSession.value !== s) return;
+      const parsed = reconcileTree(initial ? [] : s.tree, s.relations, parseTreeDecomposeOutput(fullText));
       s.thinkingLog = parsed.thinking;
       if (parsed.nodes.length > 0) {
         s.tree = parsed.nodes;
@@ -920,6 +1032,7 @@ export function useSession() {
         errorMessage.value = err instanceof Error ? err.message : String(err);
       }
     } finally {
+      previewTree.value = [];
       isDecomposing.value = false;
       liveThinking.value = '';
       activeAbortController = null;
@@ -929,8 +1042,7 @@ export function useSession() {
   async function expandNodeWithAi(nodeId: string, userHint?: string) {
     const s = activeSession.value;
     const found = findNodePath(s.tree, nodeId);
-    if (!found) return;
-
+    if (!found || isProtected(nodeId)) return;
     if (!hasValidModelConfig()) {
       errorMessage.value = missingApiMsg();
       return;
@@ -968,7 +1080,14 @@ export function useSession() {
       const parsed = parseNodeExpandOutput(fullText);
       s.thinkingLog = parsed.thinking;
       if (parsed.children.length > 0) {
-        found.node.children.push(...parsed.children);
+        if (s !== activeSession.value || isProtected(nodeId)) return;
+        const names = new Set(allNodes(s.tree).filter(n => n.decision && n.decision !== 'auto').map(n => n.label.trim().toLowerCase()));
+        const fresh = parsed.children.filter(child => !allNodes([child]).some(n => names.has(n.label.trim().toLowerCase())));
+        for (const n of allNodes(fresh)) n.id = createNodeId();
+        if (!fresh.length) return;
+        invalidateAcceptance(found.node);
+        found.node.children.push(...fresh);
+        for (const parent of nodePath(s.tree, nodeId)) parent.checked = true;
         found.node.expanded = true;
         found.node.checked = true;
         s.treeDirty = true;
@@ -1024,33 +1143,19 @@ export function useSession() {
 
       activeAbortController = new AbortController();
       let buffer = '';
-      let lastPartialAt = 0;
-      let lastNodeTotal = 0;
       const fullText = await sharedLlmClient.stream(settings.model, messages, {
         signal: activeAbortController.signal,
         onChunk: (delta) => {
           buffer += delta;
           liveThinking.value = extractLiveThinking(buffer, TREE_JSON_DELIMITER);
-          const now = Date.now();
-          if (now - lastPartialAt >= 180 && buffer.includes(TREE_JSON_DELIMITER)) {
-            lastPartialAt = now;
-            const partialNodes = parsePartialTreeNodes(buffer);
-            const partialTotal = countCheckedNodes(partialNodes).total;
-            if (partialTotal > lastNodeTotal) {
-              lastNodeTotal = partialTotal;
-              s.tree = partialNodes;
-            }
-          }
         },
       });
-
-      const parsed = parseTreeDecomposeOutput(fullText);
+      if (activeSession.value !== s) return;
+      const parsed = reconcileTree(s.tree, s.relations, parseTreeDecomposeOutput(fullText));
       s.thinkingLog = parsed.thinking;
       if (parsed.nodes.length > 0) {
         s.tree = parsed.nodes;
-        if (parsed.relations.length > 0) {
-          s.relations = parsed.relations;
-        }
+        s.relations = parsed.relations;
         s.treeDirty = true;
         notify(settings.locale === 'en' ? 'Tree updated' : '已按要求更新需求树');
       }
@@ -1059,6 +1164,7 @@ export function useSession() {
         errorMessage.value = err instanceof Error ? err.message : String(err);
       }
     } finally {
+      previewTree.value = [];
       isDecomposing.value = false;
       liveThinking.value = '';
       activeAbortController = null;
@@ -1090,16 +1196,16 @@ export function useSession() {
         activeSkills: activeSkills.value,
         limits: settings.decomposeLimits,
       });
-      s.finalPrompt = '';
-
+      const snapshot = JSON.stringify([s.tree, s.relations, s.rawInput]);
       activeAbortController = new AbortController();
-      await sharedLlmClient.stream(settings.model, messages, {
-        signal: activeAbortController.signal,
-        onChunk: (delta) => {
-          s.finalPrompt += delta;
-        },
+      const polished = await sharedLlmClient.stream(settings.model, messages, {
+        signal: activeAbortController.signal, onChunk: () => {},
       });
-
+      if (!polished.trim() || s !== activeSession.value || snapshot !== JSON.stringify([s.tree, s.relations, s.rawInput])) {
+        notify(settings.locale === 'en' ? 'No changes applied. Check the tree and retry.' : '未应用本次结果，请检查最新需求后重试');
+        return;
+      }
+      s.finalPrompt = polished.trim() + decisionConstraints(s.tree, s.relations);
       s.treeDirty = false;
       const checkedCount = countCheckedNodes(s.tree).checked;
       const label =
@@ -1126,8 +1232,8 @@ export function useSession() {
       payload = `<!-- Workspace: ${workspace.value.rootPath} -->\n\n${payload}`;
     }
     try {
-      if (window.promptMama?.copyText) {
-        await window.promptMama.copyText(payload);
+      if (window.promptree?.copyText) {
+        await window.promptree.copyText(payload);
       } else {
         await navigator.clipboard.writeText(payload);
       }
@@ -1145,10 +1251,12 @@ export function useSession() {
     selectedNodeId,
     selectedNodeInfo,
     variableValues,
+    currentPrompt,
     detectedVariables,
     resolvedFinalPrompt,
     treeCounts,
     isDecomposing,
+    previewTree,
     expandingNodeId,
     enrichingNodeId,
     isComposing,
@@ -1159,6 +1267,8 @@ export function useSession() {
     statusToast,
     finalPromptTokens,
     createSession,
+    importProjectTree,
+    updateTask,
     selectSession,
     deleteSession,
     clearAllSessions,

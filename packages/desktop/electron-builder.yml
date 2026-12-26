@@ -1,7 +1,7 @@
-appId: com.promptmama.app
-productName: Prompt Mama
-executableName: prompt-mama
-copyright: Copyright © 2026 Prompt Mama Contributors
+appId: com.promptree.app
+productName: promptree
+executableName: promptree
+copyright: Copyright © 2026 promptree Contributors
 
 directories:
   output: release
@@ -16,8 +16,8 @@ files:
 extraResources:
   - from: ../web/dist
     to: web
-  - from: ../mcp/dist/prompt-mama-mcp.mjs
-    to: mcp/prompt-mama-mcp.mjs
+  - from: ../mcp/dist/promptree-mcp.mjs
+    to: mcp/promptree-mcp.mjs
   - from: ../../skills
     to: skills
 
@@ -36,10 +36,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Prompt Mama
+  shortcutName: promptree
 
 portable:
-  artifactName: Prompt-Mama-${version}-win-portable.${ext}
+  artifactName: promptree-${version}-win-portable.${ext}
 
 mac:
   icon: build/icon.png

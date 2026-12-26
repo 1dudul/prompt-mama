@@ -5,9 +5,9 @@ import type {
   McpSharedState,
   SkillDefinition,
   WorkspaceContext,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 
-export interface PromptMamaDesktopBridge {
+export interface PromptreeDesktopBridge {
   isElectron: boolean;
   platform: string;
   pickWorkspace: () => Promise<WorkspaceContext | null>;
@@ -37,7 +37,7 @@ export interface PromptMamaDesktopBridge {
 
 declare global {
   interface Window {
-    promptMama?: PromptMamaDesktopBridge;
+    promptree?: PromptreeDesktopBridge;
   }
 }
 

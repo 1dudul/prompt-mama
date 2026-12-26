@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import * as readline from 'node:readline';
-import { createPromptMamaMcpServer, type JsonRpcRequest } from './server.js';
+import { createPromptreeMcpServer, type JsonRpcRequest } from './server.js';
 
-const server = createPromptMamaMcpServer();
+const server = createPromptreeMcpServer();
 
 const rl = readline.createInterface({
   input: process.stdin,

@@ -5,9 +5,9 @@ import {
   type DecomposeLimits,
   type ModelConfig,
   type ProviderId,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 
-const STORAGE_KEY = 'prompt_mama_settings_v7';
+const STORAGE_KEY = 'promptree_settings_v7';
 
 export type AppLocale = 'zh' | 'en';
 

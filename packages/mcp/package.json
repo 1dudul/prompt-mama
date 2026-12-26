@@ -1,12 +1,12 @@
 {
-  "name": "@prompt-mama/mcp",
+  "name": "@promptree/mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Local MCP (Model Context Protocol) server exposing Prompt Mama's live visual prompt tree, node prompts, and templates to Cursor, Claude Code, Codex, and Antigravity",
+  "description": "Local MCP (Model Context Protocol) server exposing promptree's live visual prompt tree, node prompts, and templates to Cursor, Claude Code, Codex, and Antigravity",
   "main": "./dist/index.js",
   "bin": {
-    "prompt-mama-mcp": "./dist/prompt-mama-mcp.mjs"
+    "promptree-mcp": "./dist/promptree-mcp.mjs"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
@@ -14,7 +14,7 @@
     "test": "node --test dist/__tests__/*.test.js"
   },
   "dependencies": {
-    "@prompt-mama/core": "workspace:*"
+    "@promptree/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

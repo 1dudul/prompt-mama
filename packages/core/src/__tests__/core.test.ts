@@ -75,12 +75,12 @@ test('extractPromptVariables, applyPromptVariables and formatExportPrompt work c
   const tpl = '为 {{项目名}} 实现 {{模块}}，再次强调 {{项目名}} 的约束。';
   assert.deepEqual(extractPromptVariables(tpl), ['项目名', '模块']);
   assert.equal(
-    applyPromptVariables(tpl, { 项目名: 'PromptMama', 模块: '权限系统' }),
-    '为 PromptMama 实现 权限系统，再次强调 PromptMama 的约束。'
+    applyPromptVariables(tpl, { 项目名: 'Promptree', 模块: '权限系统' }),
+    '为 Promptree 实现 权限系统，再次强调 Promptree 的约束。'
   );
   assert.equal(
-    applyPromptVariables(tpl, { 项目名: 'PromptMama' }),
-    '为 PromptMama 实现 {{模块}}，再次强调 PromptMama 的约束。'
+    applyPromptVariables(tpl, { 项目名: 'Promptree' }),
+    '为 Promptree 实现 {{模块}}，再次强调 Promptree 的约束。'
   );
 
   const mdc = formatExportPrompt({
@@ -102,7 +102,7 @@ test('extractPromptVariables, applyPromptVariables and formatExportPrompt work c
     tree: [],
     relations: [],
   });
-  assert.equal(JSON.parse(jsonOut.content).schema, 'prompt-mama/v1');
+  assert.equal(JSON.parse(jsonOut.content).schema, 'promptree/v1');
 });
 
 test('parsePartialTreeNodes incrementally extracts nodes mid-stream', () => {
@@ -180,7 +180,7 @@ test('computeLineDiff produces accurate added/removed/equal counts', () => {
   assert.ok(diff.lines.some((l) => l.type === 'add' && l.text === '第四行'));
 });
 
-test('estimateTokens and calculateSavings report strong savings', () => {
+test('cost comparison uses equal token counts unless a measured baseline is supplied', () => {
   assert.ok(estimateTokens('帮我做一个音乐播放器') > 4);
   const s = calculateSavings({
     cheapInputTokens: 3000,
@@ -188,5 +188,9 @@ test('estimateTokens and calculateSavings report strong savings', () => {
     cheapModel: { inputPricePer1M: 0.27, outputPricePer1M: 1.1 },
     expensiveModel: { inputPricePer1M: 3.0, outputPricePer1M: 15.0 },
   });
-  assert.ok(s.savedPercent >= 85);
+  assert.equal(s.hypotheticalExpensiveCostUsd, 0.027);
+  const model = { inputPricePer1M: 1, outputPricePer1M: 2 };
+  const usage = { cheapInputTokens: 1, cheapOutputTokens: 2, cheapModel: model, expensiveModel: model };
+  assert.equal(calculateSavings(usage).savedPercent, 0);
+  assert.equal(calculateSavings({ ...usage, baselineUsage: {inputTokens: 2, outputTokens: 4} }).savedPercent, 50);
 });

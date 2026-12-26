@@ -17,12 +17,12 @@ import {
   X,
 } from 'lucide-vue-next';
 import {
-  computeLineDiff,
+  computeLineDiff, protectedPath,
   findNodePath,
   getRelationLabel,
   listExportAdapters,
   type ExportFormat,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 import { useSession } from '@/composables/useSession';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
@@ -41,7 +41,7 @@ const {
   selectedNodeInfo,
   variableValues,
   detectedVariables,
-  resolvedFinalPrompt,
+  currentPrompt, resolvedFinalPrompt,
   treeCounts,
   expandingNodeId,
   enrichingNodeId,
@@ -91,7 +91,7 @@ const diffBaseText = computed(() => {
 });
 
 const diffResult = computed(() =>
-  computeLineDiff(diffBaseText.value, activeSession.value.finalPrompt)
+  computeLineDiff(diffBaseText.value, currentPrompt.value)
 );
 
 const selectedNodeRelations = computed(() => {
@@ -127,6 +127,15 @@ watch(
   }
 );
 
+const readOnly = computed(() => !!selectedNodeInfo.value &&
+  protectedPath(activeSession.value.tree, selectedNodeInfo.value.node.id));
+const editablePrompt = computed({
+  get: () => currentPrompt.value,
+  set: (content: string) => {
+    activeSession.value.finalPrompt = content;
+    activeSession.value.treeDirty = false;
+  },
+});
 const previewHtml = computed(() =>
   renderSafeMarkdown(resolvedFinalPrompt.value)
 );
@@ -213,7 +222,7 @@ async function handleCopyNode() {
             <label class="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer shrink-0 pt-1">
               <input
                 type="checkbox"
-                :checked="selectedNodeInfo.node.checked"
+                :disabled="readOnly" :checked="selectedNodeInfo.node.checked"
                 class="rounded accent-[var(--text-primary)]"
                 @change="toggleNodeCheck(selectedNodeInfo.node.id)"
               />
@@ -231,11 +240,11 @@ async function handleCopyNode() {
             </div>
 
             <textarea
-              :value="selectedNodeInfo.node.prompt"
+              :readonly="readOnly" :value="selectedNodeInfo.node.prompt"
               rows="7"
               :placeholder="t('drawer.nodePromptPlaceholder')"
               class="w-full p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--border-strong)] text-[13px] leading-relaxed text-[var(--text-primary)] resize-y focus:outline-none transition-colors"
-              @input="
+              @change="
                 updateNodePrompt(
                   selectedNodeInfo.node.id,
                   ($event.target as HTMLTextAreaElement).value
@@ -248,7 +257,7 @@ async function handleCopyNode() {
             <div class="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                :disabled="Boolean(enrichingNodeId)"
+                :disabled="readOnly || Boolean(enrichingNodeId)"
                 class="h-8 px-3 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
                 @click="enrichNodePromptWithAi(selectedNodeInfo.node.id)"
               >
@@ -262,7 +271,7 @@ async function handleCopyNode() {
 
               <button
                 type="button"
-                :disabled="Boolean(expandingNodeId)"
+                :disabled="readOnly || Boolean(expandingNodeId)"
                 class="h-8 px-3 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
                 @click="expandNodeWithAi(selectedNodeInfo.node.id)"
               >
@@ -287,7 +296,7 @@ async function handleCopyNode() {
               />
               <button
                 type="button"
-                :disabled="!nodeRefineInput.trim() || Boolean(enrichingNodeId)"
+                :disabled="readOnly || !nodeRefineInput.trim() || Boolean(enrichingNodeId)"
                 class="h-5 w-5 rounded bg-[var(--text-primary)] text-[var(--bg-surface)] disabled:opacity-25 flex items-center justify-center"
                 @click="submitNodeRefine"
               >
@@ -523,7 +532,7 @@ async function handleCopyNode() {
 
       <div v-if="totalSubMode === 'preview'" class="flex-1 overflow-y-auto px-5 py-4">
         <div
-          v-if="activeSession.finalPrompt"
+          v-if="currentPrompt"
           class="pm-prose max-w-[70ch]"
           v-html="previewHtml"
         />
@@ -537,7 +546,7 @@ async function handleCopyNode() {
 
       <textarea
         v-else-if="totalSubMode === 'edit'"
-        v-model="activeSession.finalPrompt"
+        v-model="editablePrompt"
         class="flex-1 w-full px-5 py-4 bg-transparent font-mono text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none focus:outline-none"
       />
 
@@ -597,7 +606,7 @@ async function handleCopyNode() {
         <div class="flex items-center gap-1.5 relative">
           <button
             type="button"
-            :disabled="!activeSession.finalPrompt.trim()"
+            :disabled="!currentPrompt.trim()"
             class="h-8 px-4 rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 disabled:opacity-30 text-xs font-medium flex items-center gap-1.5 transition-opacity"
             title="Ctrl + Shift + C"
             @click="handleCopyTotal(false)"
@@ -610,7 +619,7 @@ async function handleCopyNode() {
           <div class="relative">
             <button
               type="button"
-              :disabled="!activeSession.finalPrompt.trim() && activeSession.tree.length === 0"
+              :disabled="!currentPrompt.trim() && activeSession.tree.length === 0"
               class="h-8 px-2 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               :title="t('drawer.exportMulti')"
               @click="exportMenuOpen = !exportMenuOpen"
@@ -638,7 +647,7 @@ async function handleCopyNode() {
 
           <button
             type="button"
-            :disabled="!activeSession.finalPrompt.trim() && activeSession.tree.length === 0"
+            :disabled="!currentPrompt.trim() && activeSession.tree.length === 0"
             class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             :title="t('drawer.saveTemplate')"
             @click="saveCurrentAsTemplate()"
@@ -649,7 +658,7 @@ async function handleCopyNode() {
           <button
             v-if="workspace"
             type="button"
-            :disabled="!activeSession.finalPrompt.trim()"
+            :disabled="!currentPrompt.trim()"
             class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center justify-center text-[var(--text-secondary)]"
             :title="t('drawer.copyWithWorkspace')"
             @click="handleCopyTotal(true)"

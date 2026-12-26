@@ -9,7 +9,24 @@ import {
   startMcpStateWatcher,
   writeMcpSharedState,
 } from './mcpBridge';
-import type { McpSharedState } from '@prompt-mama/core';
+import type { McpSharedState } from '@promptree/core';
+
+// Keep existing Electron profiles intact when upgrading.
+function migrateProfile() {
+  const dest = app.getPath('userData');
+  const names = app.isPackaged ? ['Prompt Mama', 'prompt-mama'] : ['@prompt-mama/desktop', 'Prompt Mama'];
+  for (const name of names) {
+    const source = path.join(app.getPath('appData'), name);
+    for (const item of ['Local Storage', 'window-state.json']) {
+      const from = path.join(source, item), to = path.join(dest, item);
+      if (fs.existsSync(from) && !fs.existsSync(to)) {
+        fs.mkdirSync(dest, {recursive: true});
+        fs.cpSync(from, to, { recursive: true, force: false });
+      }
+    }
+  }
+}
+try { migrateProfile(); } catch (err) { console.warn('Profile migration skipped', err); }
 
 interface HttpProxyRequest {
   url: string;
@@ -67,7 +84,7 @@ function createMainWindow() {
     y: bounds.y,
     minWidth: 980,
     minHeight: 640,
-    title: 'Prompt Mama',
+    title: 'promptree',
     backgroundColor: '#fafafa',
     autoHideMenuBar: true,
     show: false,
@@ -99,7 +116,7 @@ function createMainWindow() {
     return { action: 'deny' };
   });
 
-  const devUrl = process.env.PROMPT_MAMA_DEV_URL;
+  const devUrl = process.env.PROMPTREE_DEV_URL;
   if (devUrl) {
     win.loadURL(devUrl);
   } else {
@@ -151,9 +168,10 @@ function registerIpcHandlers() {
     }
   );
 
-  ipcMain.handle('pm:sync-mcp-state', async (_event, state: McpSharedState) => {
-    writeMcpSharedState(state);
-    return true;
+  ipcMain.handle('pm:sync-mcp-state', async (event, state: McpSharedState) => {
+    const stale = writeMcpSharedState(state);
+    if (stale) event.sender.send('pm:mcp-external-state', stale);
+    return !stale;
   });
 
   ipcMain.handle('pm:get-mcp-info', async () => {

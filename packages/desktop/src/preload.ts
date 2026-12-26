@@ -43,4 +43,4 @@ const bridge = {
   },
 };
 
-contextBridge.exposeInMainWorld('promptMama', bridge);
+contextBridge.exposeInMainWorld('promptree', bridge);

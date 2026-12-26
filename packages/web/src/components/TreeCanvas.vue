@@ -7,6 +7,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Link2,
+  ListChecks,
+  LockKeyhole,
   Loader2,
   Maximize2,
   Mic,
@@ -21,7 +23,7 @@ import {
   Undo2,
   X,
 } from 'lucide-vue-next';
-import { getRelationLabel, type RelationType } from '@prompt-mama/core';
+import { allNodes, getRelationLabel, type RelationType } from '@promptree/core';
 import { useSession } from '@/composables/useSession';
 import { useVoiceInput } from '@/composables/useVoiceInput';
 import {
@@ -34,6 +36,8 @@ const emit = defineEmits<{
   (e: 'generate-prompt'): void;
   (e: 'inspect-node', nodeId: string): void;
   (e: 'need-api-key'): void;
+  (e: 'open-workbench'): void;
+  (e: 'open-workspace'): void;
 }>();
 
 const {
@@ -41,7 +45,7 @@ const {
   savedTemplates,
   selectedNodeId,
   treeCounts,
-  isDecomposing,
+  isDecomposing, previewTree,
   expandingNodeId,
   isComposing,
   canUndo,
@@ -119,7 +123,20 @@ const searchInputRef = ref<HTMLInputElement | null>(null);
 import { useSettings } from '@/composables/useSettings';
 import { useI18n } from '@/composables/useI18n';
 const { hasValidModelConfig } = useSettings();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+
+const taskById = computed(() => new Map(allNodes(activeSession.value.tree).map(n => [n.id, n])));
+const acceptedCount = computed(() => [...taskById.value.values()].filter(n => n.checked && n.status === 'accepted').length);
+const taskLabels = computed(() => locale.value === 'zh'
+  ? { running: '执行中', blocked: '受阻', review: '待验收', accepted: '已验收', todo: '待办', excluded: '已排除', undecided: '待定' }
+  : { running: 'Running', blocked: 'Blocked', review: 'Review', accepted: 'Accepted', todo: 'To do', excluded: 'Excluded', undecided: 'Undecided' }
+);
+
+function taskBadge(id: string) {
+  const node = taskById.value.get(id);
+  if (node?.decision === 'undecided' || node?.decision === 'excluded') return taskLabels.value[node.decision];
+  return node?.status && node.status !== 'todo' ? taskLabels.value[node.status] : '';
+}
 
 const INSPIRATIONS = computed(() => [
   { label: t('canvas.idea1Label'), text: t('canvas.idea1Text') },
@@ -170,8 +187,9 @@ const rootTitle = computed(() => {
     .slice(0, 12) || raw.slice(0, 12);
 });
 
+const displayedTree = computed(() => previewTree.value.length ? previewTree.value : activeSession.value.tree);
 const layout = computed(() =>
-  computeHorizontalTreeLayout(rootTitle.value, activeSession.value.tree)
+  computeHorizontalTreeLayout(rootTitle.value, displayedTree.value)
 );
 
 const relationArcs = computed(() =>
@@ -322,6 +340,7 @@ let resizeObserver: ResizeObserver | null = null;
 let lastViewportWidth = 0;
 
 function handleCanvasKeydown(e: KeyboardEvent) {
+  if (document.querySelector('dialog[open]')) return;
   if (e.key === 'Escape') {
     if (linkingFromId.value) {
       cancelLinking();
@@ -354,7 +373,7 @@ function handleCanvasKeydown(e: KeyboardEvent) {
   }
 
   if (!selectedNodeId.value || editingNodeId.value || addingParentId.value !== undefined) return;
-  if (isTyping) return;
+  if (isTyping || tag === 'button') return;
 
   if (e.key === 'Tab') {
     e.preventDefault();
@@ -369,7 +388,7 @@ function handleCanvasKeydown(e: KeyboardEvent) {
 }
 
 watch(
-  () => [activeSession.value.tree.length, layout.value.nodes.length] as const,
+  () => [displayedTree.value.length, layout.value.nodes.length] as const,
   async ([len, nodeCount], [prevLen, prevCount]) => {
     if (len > 0 && (prevLen === 0 || (isDecomposing.value && nodeCount > prevCount))) {
       await nextTick();
@@ -540,7 +559,7 @@ async function submitRefine() {
             v-model="activeSession.rawInput"
             type="text"
             :placeholder="t('canvas.heroPlaceholder')"
-            class="flex-1 h-10 px-3 bg-transparent text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            class="min-w-0 flex-1 h-10 px-3 bg-transparent text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             @keydown="handleHeroKeydown"
           />
 
@@ -588,6 +607,13 @@ async function submitRefine() {
         <!-- Quick examples + user saved templates -->
         <div class="flex items-center justify-center gap-2 flex-wrap">
           <button
+            type="button"
+            class="px-3 py-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            @click="emit('open-workspace')"
+          >
+            {{ locale === 'zh' ? '从已有项目建树' : 'Map an existing project' }}
+          </button>
+          <button
             v-for="item in INSPIRATIONS"
             :key="item.label"
             type="button"
@@ -611,7 +637,7 @@ async function submitRefine() {
 
     <!-- LOADING OVERLAY while generating first tree -->
     <div
-      v-else-if="activeSession.tree.length === 0 && isDecomposing"
+      v-else-if="displayedTree.length === 0 && isDecomposing"
       class="h-full w-full flex flex-col items-center justify-center px-6 gap-3"
     >
       <div class="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
@@ -889,7 +915,12 @@ async function submitRefine() {
             @dragleave="onNodeDragLeave(node)"
             @drop="onNodeDrop($event, node)"
           >
-            <span class="text-[13.5px] font-semibold truncate">{{ node.label }}</span>
+            <button type="button" class="min-w-0 text-left" @click.stop="emit('open-workbench')">
+              <span class="block text-[13.5px] font-semibold truncate">{{ node.label }}</span>
+              <span class="block text-[10px] tabular-nums truncate">
+                {{ taskLabels.accepted }} {{ acceptedCount }}/{{ treeCounts.checked }}
+              </span>
+            </button>
             <button
               type="button"
               class="w-5 h-5 rounded-md bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 transition-colors"
@@ -903,6 +934,7 @@ async function submitRefine() {
           <!-- MODULE / FEATURE NODE CARD -->
           <div
             v-else
+            :inert="previewTree.length > 0"
             draggable="true"
             class="relative w-full h-full rounded-xl border px-3 py-1.5 flex items-center gap-2.5 cursor-pointer transition-all"
             :class="[
@@ -957,8 +989,9 @@ async function submitRefine() {
               />
               <template v-else>
                 <div class="flex items-center gap-1.5 min-w-0">
+                  <LockKeyhole v-if="taskById.get(node.id)?.decision === 'locked'" class="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
                   <span
-                    v-if="node.depth === 1"
+                    v-else-if="node.depth === 1"
                     class="w-1.5 h-1.5 rounded-full shrink-0"
                     :class="BRANCH_DOTS[node.branchIndex % BRANCH_DOTS.length]"
                   />
@@ -968,6 +1001,12 @@ async function submitRefine() {
                   >
                     {{ node.label }}
                   </span>
+                  <span
+                    v-if="taskBadge(node.id)"
+                    class="shrink-0 text-[10px] font-medium"
+                    :class="taskById.get(node.id)?.status === 'blocked' || taskById.get(node.id)?.status === 'review'
+                      ? 'text-amber-800 dark:text-amber-300' : 'text-[var(--text-secondary)]'"
+                  >{{ taskBadge(node.id) }}</span>
                 </div>
                 <div
                   class="text-[10.5px] text-[var(--text-muted)] truncate leading-tight mt-0.5"
@@ -1000,6 +1039,15 @@ async function submitRefine() {
               @click.stop
             >
               <div class="flex items-center gap-0.5 px-1 py-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-md">
+                <button
+                  type="button"
+                  class="h-5 px-1.5 rounded text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] flex items-center gap-0.5 whitespace-nowrap"
+                  :title="locale === 'zh' ? '任务工作台' : 'Task workbench'"
+                  @click="selectNode(node.id); emit('open-workbench')"
+                >
+                  <ListChecks class="w-3 h-3" />
+                  {{ locale === 'zh' ? '任务' : 'Task' }}
+                </button>
                 <button
                   type="button"
                   :disabled="Boolean(expandingNodeId)"

@@ -1,3 +1,5 @@
+import { allNodes, validateTree } from './graph.js';
+import type { SessionRecord } from './types.js';
 import type {
   FeatureNode,
   NodeExpandResult,
@@ -113,7 +115,8 @@ export function normalizeFeatureNodes(rawList: unknown[], depth = 0): FeatureNod
         label,
         note,
         prompt,
-        checked,
+        checked: checked || children.some(c => c.checked),
+        criteria: Array.isArray(o.criteria) ? o.criteria.filter((v): v is string => typeof v === 'string' && !!v.trim()).slice(0, 20) : undefined,
         expanded: depth < 2,
         children,
       };
@@ -321,6 +324,7 @@ export function serializeTreeToOutline(
   const indent = '  '.repeat(depth);
 
   for (const node of nodes) {
+    if (options.onlyChecked && (node.decision === 'excluded' || node.decision === 'undecided')) continue;
     const childText = serializeTreeToOutline(node.children, options, depth + 1);
     const hasIncludedChild = Boolean(childText);
 
@@ -335,6 +339,9 @@ export function serializeTreeToOutline(
         ? `（${node.note}）`
         : '';
     lines.push(`${indent}${mark} **${node.label}**${detailText}`);
+    if (!options.onlyChecked) lines.push(indent + '  ID=' + node.id + ' · ' + (node.decision ?? 'auto'));
+    for (const item of node.criteria ?? []) lines.push(indent + '  - 验收：' + item);
+    if (node.files?.length) lines.push(indent + '  - 相关文件：' + node.files.join(', '));
     if (childText) {
       lines.push(childText);
     }
@@ -445,13 +452,13 @@ export function assemblePromptFromTree(params: {
     params.nodes,
     { onlyChecked: true }
   );
-  if (!checkedOutline.trim()) {
-    return params.rawInput.trim();
-  }
+  if (!params.nodes.length) return params.rawInput.trim();
+  const constraints = decisionConstraints(params.nodes, params.relations ?? []);
+  if (!checkedOutline.trim()) return '未选择任何模块，请勿执行。' + constraints;
   const relBlock = relationsText
     ? `\n\n# 模块间关系与协作约束\n${relationsText}`
     : '';
-  return `# 任务目标\n${params.rawInput.trim()}\n\n# 已选模块与具体要求\n${checkedOutline}${relBlock}\n\n# 执行要求\n- 严格落实以上已勾选模块与各自要求，并遵守上述模块间依赖、数据流、互斥与联动关系。\n- 未列出的无关改动不要擅自添加，完成后逐项核对再交付。`;
+  return `# 任务目标\n${params.rawInput.trim()}\n\n# 已选模块与具体要求\n${checkedOutline}${relBlock}${constraints}\n\n# 执行要求\n- 严格落实以上已勾选模块与各自要求，并遵守上述模块间依赖、数据流、互斥与联动关系。\n- 未列出的无关改动不要擅自添加，完成后逐项核对再交付。`;
 }
 
 export function countCheckedNodes(nodes: FeatureNode[]): { checked: number; total: number } {
@@ -483,4 +490,26 @@ export function findNodePath(
     }
   }
   return null;
+}
+
+export function decisionConstraints(tree: FeatureNode[], relations: NodeRelation[]) {
+  const lines: string[] = [];
+  for (const node of allNodes(tree)) {
+    if (node.decision === 'excluded') lines.push('- 明确排除，不得实现：' + node.label);
+    if (node.decision === 'undecided') lines.push('- 尚待用户确认，暂不执行：' + node.label);
+    if (node.decision === 'locked') lines.push('- 已锁定，严格保留：' + node.label + ' — ' + node.prompt);
+  }
+  const names = { depends: '缺少依赖', conflict: '互斥', cycle: '循环依赖' };
+  for (const issue of validateTree(tree, relations)) {
+    lines.push('- 请暂停相关模块并确认' + names[issue.type] + '：' + issue.from.label + ' → ' + issue.to.label);
+  }
+  return lines.length ? '\n\n# 用户决策与待解决问题（优先于原始目标）\n' + lines.join('\n') : '';
+}
+
+export function effectivePrompt(session: SessionRecord): string {
+  if (!session.treeDirty && session.finalPrompt?.trim()) {
+    const guard = decisionConstraints(session.tree, session.relations ?? []);
+    return !guard || session.finalPrompt.includes(guard) ? session.finalPrompt : session.finalPrompt + guard;
+  }
+  return assemblePromptFromTree({rawInput: session.rawInput, nodes: session.tree, relations: session.relations});
 }

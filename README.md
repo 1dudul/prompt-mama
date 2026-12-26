@@ -1,129 +1,81 @@
-# Prompt Mama
+# promptree
 
-> **可视化需求树拆解 & 节点级提示词工坊 · 内置双向本地 MCP Server**  
-> **Visual Prompt Tree Decomposer & Modular Prompt Studio · Built-in Bidirectional MCP Server**
+**像点菜一样选择需求，把每个模块交给 AI 实现，再逐项验收。**
 
-[English Documentation](./README.en.md) · MIT License · Local-First · Built-in MCP Server
+[English](./README.en.md) · [MIT](./LICENSE) · [GitHub](https://github.com/1dudul/promptree)
 
----
+promptree 是本地优先的可视化需求与任务工作台。你可以从一句想法、一棵手工编辑的树或一个已有代码库开始。每个节点保留提示词、验收标准、相关文件、负责人和执行记录。桌面端通过 MCP 与 Codex、Claude Code、Cursor 等客户端共享规格和进度。
 
-## 为什么做 Prompt Mama？
+## 第一次使用
 
-在 Vibe Coding（Cursor / Claude Code / Codex 等）中，最拖慢进度也最烧钱的往往不是模型不够强，而是**一开始的指令太模糊**——导致不断和昂贵的顶级模型来回拉扯“继续 / 按你说的来”，反复返工并消耗大量高价 Token。
+1. 打开 **工作台** 手动添加模块，无需 API Key。也可以在设置中配置 OpenAI 兼容服务、Anthropic 或 Ollama，输入想法后让 AI 拆解。
+2. 在画布中勾选模块，单独编辑、复制、继续细分或拖动调整层级。用跨分支连线标记依赖、互斥、数据流和联动。支持搜索、撤销、重做和模板复用。
+3. 在 **工作台 → 模块** 写下每条可验证的验收标准，填入负责人和项目相对文件路径。选择「锁定需求」「明确排除」「待讨论」或「交给 AI」。修改受保护的分支前，先解除对应决策。
+4. 打开 **需求检查** 处理缺失依赖、互斥方案和循环。例如「跨设备同步」依赖未选中的「账号登录」，可以启用登录或调整方案。保留提醒生成的规格会明确标出问题，队列仍会拦住有问题的任务。
+5. 生成总提示词或只交付一个节点。可即时拼装、AI 润色、填入 `{{变量}}`、比较版本差异，导出 Markdown、Cursor Rules、CLAUDE.md、AGENTS.md 或含图谱的 JSON。
 
-**Prompt Mama** 把模糊想法变成精确提示词的过程拆成极简三步：
+### 从已有项目开始
 
-1. **AI 动态拆解为可视化树与关系图**：配置任意 OpenAI 兼容 / Anthropic / 本地 Ollama API（内置一键测试连通），输入一句大白话，结合本地项目目录与 Skill 扩展，实时流式拆出**水平树状图 + 跨模块关系图**（依赖 / 数据流 / 联动 / 互斥），默认无模板限制。
-2. **像点菜一样组合 & 节点级提示词编辑**：
-   - 每个模块节点自带**专属可编辑提示词**，可单独 AI 精修、继续向右细分或单独复制；
-   - 支持勾选启用/排除、拖拽调整父子层级、`Ctrl+Z / Ctrl+Y` 撤销重做、`Ctrl+F` 画布搜索与跨模块避障连线；
-   - 一键拼装或 AI 润色总提示词，支持**红绿行级 Diff 对比**与 `{{变量}}` 实时填充。
-3. **直达你的 AI 编码工具（内置双向 MCP + 多格式导出）**：
-   - 内置零依赖本地 **MCP Server（`@prompt-mama/mcp`）**，点顶栏 **`MCP`** 一键复制配置接入 Cursor / Claude Code / Codex，IDE 里的 Agent 可直接读取总提示词、单个节点提示词，甚至双向写回更新画布；
-   - 支持一键导出为 `Markdown (.md)`、`Cursor Rules (.mdc)`、`CLAUDE.md`、`AGENTS.md (Codex)`、`结构化 JSON（含图谱）`，以及沉淀到可复用**模板库**。
+选择 **项目目录** 打开本地文件夹。两种方式都会新建会话，保留原树。
 
----
+- **本地建树** 在本机分析扫描范围内的源码，按目录分组，提取符号和常见 JS、TS、Python 引用。它可以离线使用。静态扫描可能漏掉动态加载、特殊别名和跨语言依赖，请核对生成的关系。
+- **AI 归纳** 将勾选文件的相对路径和节选发送至已配置模型，按功能归类并关联文件。每个文件最多 4,000 字符，合计最多 24,000 字符。请先检查选中的内容。普通 AI 拆解开启项目上下文时，还会发送项目路径、技术栈、目录摘要及所选文件摘录。
 
-## 核心特性一览
+点击模块查看 **变更影响**。分析沿依赖的反向、数据流的正向、双向联动和互斥关系追踪受影响模块、父级与文件。它只分析当前记录的关系。
 
-- **极简亮色/暗色双主题 + 一键中英文切换（`EN / 中`）**
-- **可视化树状画布 + 复杂跨模块关系图**：避障路由弧线、关系标签自动错开、拖拽重排防成环、撤销/重做栈、`Ctrl+F` 定位搜索
-- **节点级独立提示词**：每个模块既能单改单发，也能 0 秒即时拼装或交由 AI 润色合并
-- **完整效果闭环**：总提示词红绿 Diff 对比 + 宽抽屉双栏并发 A/B 对比竞技场
-- **强可扩展架构**：
-  - **Skill 扩展库**：内置 4 个领域 Skill，自动扫描本机 `SKILL.md`，支持应用内直接「+ 新建 Skill」写入 `~/.prompt-mama/skills/`
-  - **导出适配器注册表**：`registerExportAdapter()` 插件化扩展新 IDE / Agent 规则格式
-  - **内置本地 MCP Server**：暴露 6 个工具 + 2 个资源 + 1 个斜杠指令，应用内一键自检握手
-- **隐私与本地优先**：所有 API Key、会话记录与 `~/.prompt-mama/state.json` 全部仅存用户本机，零后端遥测；支持本地 JSON 全量备份与迁移
+## 安装与开发
 
----
+需要 Node.js 20+ 和 pnpm 9+。开发分支包含最新工作台功能。旧版安装包仍使用当时的名称。
 
-## 安装与启动
-
-### 方式一：下载桌面端安装包（推荐）
-前往 GitHub **Releases** 页面下载对应平台的安装包：
-- **Windows**：`Prompt Mama Setup *.exe`（安装版）或 `Prompt-Mama-*-win-portable.exe`（免安装绿色版）
-- **macOS**：`Prompt Mama-*.dmg`（支持 Apple Silicon & Intel）
-- **Linux**：`Prompt Mama-*.AppImage`
-
-### 方式二：从源码运行 / 打包
-
-> 环境要求：Node.js `>= 20`、pnpm `>= 9`
-
-```bash
-# 1. 克隆并安装依赖
-pnpm install
-
-# 2. 全量构建并启动桌面端
+~~~sh
+git clone https://github.com/1dudul/promptree.git
+cd promptree
+pnpm install --frozen-lockfile
 pnpm start
+~~~
 
-# 或者启动热更新开发模式
-pnpm dev:desktop
+Windows 安装依赖后也可运行 `promptree.cmd`。开发时用 `pnpm dev:desktop` 或 `pnpm build:core && pnpm dev:web`。提交前运行 `pnpm build && pnpm test && pnpm typecheck`。分别在对应系统使用 `pnpm dist:win`、`pnpm dist:mac`、`pnpm dist:linux` 打包。
 
-# 或者仅在浏览器运行 Web 版
-pnpm dev:web
-```
+## 多 Agent 协作
 
-Windows 用户也可以直接双击仓库根目录的 `PromptMama.cmd` 启动桌面端。
+在桌面端点击 **MCP**，自检并复制对应客户端的配置。使用本机安装的 Node.js 执行独立脚本。例如在源码仓库根目录中执行以下命令之一。
 
-#### 本地构建各平台安装包（electron-builder）
+~~~sh
+codex mcp add promptree -- node "/absolute/path/to/promptree/packages/mcp/dist/promptree-mcp.mjs"
+claude mcp add promptree -- node "/absolute/path/to/promptree/packages/mcp/dist/promptree-mcp.mjs"
+~~~
 
-```bash
-pnpm dist:win     # 打包 Windows NSIS 安装包 + 绿色便携版
-pnpm dist:mac     # 打包 macOS .dmg + .zip
-pnpm dist:linux   # 打包 Linux .AppImage
-```
+Cursor 的 `mcp.json` 示例
 
----
+~~~json
+{"mcpServers":{"promptree":{"command":"node","args":["/absolute/path/to/promptree/packages/mcp/dist/promptree-mcp.mjs"]}}}
+~~~
 
-## MCP 接入指南（Cursor / Claude Code / Codex）
+1. 给独立模块指派不同的 Agent 名称。在 **工作台 → 可领取任务** 复制领取指令，分别发给已连接的客户端。promptree 管理领取和回报，客户端负责执行代码。网页端支持手动分发和更新状态。
+2. Agent 用 `list_tasks` 查看任务与问题，固定会话 ID 后调用 `claim_task`。成功后才开始工作。已登记的相同路径在执行期间会阻止其他任务领取。建议并行执行时使用独立 Git worktree，文件匹配不会隔离文件系统。
+3. Agent 用 `report_task` 汇报进展、阻塞或待验收状态，附上验证结果和修改文件。审核后由你在工作台设置「已验收」，解锁依赖方及上级的集成任务。每个节点最多保留最近 50 条记录。
 
-打开 Prompt Mama 桌面端，点击顶部栏 **`MCP`** 按钮，可一键自检握手并复制已填好本机绝对路径的配置：
+| MCP 工具 | 用途 |
+| --- | --- |
+| get_active_prompt / get_node_prompt | 读取当前规格或节点详情 |
+| list_tree_modules / list_sessions / list_templates | 查询图谱、会话和模板 |
+| update_module | 修改可编辑的节点、勾选项或新增子项 |
+| list_tasks / analyze_impact | 查看队列、检查结果和变更影响 |
+| claim_task / report_task | 领取任务、写回进展并提交验收 |
 
-- **Cursor / Windsurf / Antigravity**（`mcp.json`）：
-  ```json
-  {
-    "mcpServers": {
-      "prompt-mama": {
-        "command": "node",
-        "args": ["<path-to>/prompt-mama-mcp.mjs"]
-      }
-    }
-  }
-  ```
-- **Claude Code**：
-  ```bash
-  claude mcp add prompt-mama -- node "<path-to>/prompt-mama-mcp.mjs"
-  ```
-- **Codex CLI**：
-  ```bash
-  codex mcp add prompt-mama -- node "<path-to>/prompt-mama-mcp.mjs"
-  ```
+## 本地数据和升级
 
-接入后，直接在 IDE 中即可调用：`get_active_prompt`、`get_node_prompt`、`list_tree_modules`、`list_sessions`、`list_templates`、`update_module`。
+- 会话、模板与 API 设置存储在本机。桌面端将最近 50 个会话、60 个模板、变量和项目元数据写入 `~/.promptree/state.json`，供可信的本地 MCP 客户端读写。该文件不包含模型配置。可通过 `PROMPTREE_STATE_FILE` 为桌面端和客户端指定相同的独立路径。Agent 名称用于协作分工，不能充当身份认证。
+- 从 Prompt Mama 升级时先关闭旧版并导出会话备份。首次启动会尝试复制旧 Electron 存储，并迁移同一浏览器来源的旧键。旧 Skill 目录仍可读取，新 Skill 写入 `~/.promptree/skills/`。若使用不同浏览器来源或安装环境，可从设置导入旧备份。请用新 MCP 配置替换旧脚本路径。
+- 桌面与 MCP 通过原子写入共享快照。并发冲突时优先保留较新的 MCP 快照。在同一节点上避免同时修改规格。若进程写入时意外退出，确认锁文件中记录的进程已经退出且无客户端写入，再清理残留的 `state.json.lock`。
 
----
+如何评估实际效果见[试用方案与记录表](./PILOT.md)。
 
-## 仓库架构
+## 仓库结构
 
-```text
-prompt_mama/
-├── packages/
-│   ├── core/      # @prompt-mama/core：双协议 LLM 客户端、动态拆解 Prompt、流式树解析、Diff 引擎、可扩展导出注册表
-│   ├── mcp/       # @prompt-mama/mcp：零依赖本地 MCP stdio Server（支持打包为单文件 prompt-mama-mcp.mjs）
-│   ├── web/       # @prompt-mama/web：Vue 3 + TypeScript + Tailwind 可视化画布、A/B 竞技场、中英 i18n
-│   └── desktop/   # @prompt-mama/desktop：Electron 桌面壳、零跨域代理、目录扫描、MCP 双向同步与 electron-builder 配置
-├── skills/        # 内置领域 SKILL.md
-└── .github/       # CI 自动测试与多平台 Release 自动打包流水线
-```
+- `packages/core` 提供图谱检查、任务调度、源码分析、提示词解析合成与导出。
+- `packages/web` 使用 Vue 3 和 TypeScript 实现画布、工作台、中英文界面和深浅色主题。
+- `packages/desktop` 提供 Electron 桌面应用、项目扫描和 MCP 同步。
+- `packages/mcp` 提供本地 stdio 服务与单文件构建。
 
----
-
-## Inspiration & Acknowledgements
-
-- 感谢 [`linshenkx/prompt-optimizer`](https://github.com/linshenkx/prompt-optimizer) 在提示词优化与效果对比形态上的产品启发。
-- 基于 Vue 3、TypeScript、Tailwind CSS、Electron、esbuild 与 Lucide Icons 构建。
-
-## License
-
-[MIT](./LICENSE)
+感谢 [prompt-optimizer](https://github.com/linshenkx/prompt-optimizer) 在提示词优化与效果对比方面的启发。

@@ -16,7 +16,7 @@ import {
   getProviderPreset,
   PROVIDER_PRESETS,
   type ProviderId,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 import { useSettings } from '@/composables/useSettings';
 import { useSession } from '@/composables/useSession';
 import { useI18n } from '@/composables/useI18n';

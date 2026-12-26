@@ -1,5 +1,5 @@
 {
-  "name": "@prompt-mama/core",
+  "name": "@promptree/core",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",

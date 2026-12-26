@@ -1,5 +1,5 @@
 {
-  "name": "@prompt-mama/web",
+  "name": "@promptree/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "@prompt-mama/core": "workspace:*",
+    "@promptree/core": "workspace:*",
     "lucide-vue-next": "^0.475.0",
     "marked": "^15.0.7",
     "vue": "^3.5.13"

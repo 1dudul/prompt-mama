@@ -2,15 +2,18 @@ import { computed, ref } from 'vue';
 import {
   estimateTokens,
   formatWorkspaceSummary,
+  isSourceFile,
   type WorkspaceContext,
   type WorkspaceFileSummary,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 
-const STORAGE_KEY = 'prompt_mama_workspace_meta_v1';
+const STORAGE_KEY = 'promptree_workspace_meta_v1';
 
 const workspace = ref<WorkspaceContext | null>(null);
 const isScanning = ref(false);
 const scanError = ref('');
+let browserFiles = new Map<string, File>();
+const readingFiles = ref(0);
 
 const IGNORED_SEGMENTS = new Set([
   'node_modules',
@@ -27,6 +30,10 @@ const IGNORED_SEGMENTS = new Set([
   '.idea',
   '.vscode',
   'coverage',
+  'out',
+  'release',
+  '.turbo',
+  '.svelte-kit',
 ]);
 
 const KEY_FILE_NAMES = new Set([
@@ -65,11 +72,11 @@ function detectStackFromFiles(files: WorkspaceFileSummary[]): string[] {
 
 // Try restoring last workspace path in Electron automatically
 async function restoreLastWorkspaceIfPossible() {
-  if (!window.promptMama?.isElectron) return;
+  if (!window.promptree?.isElectron) return;
   try {
     const savedPath = localStorage.getItem(STORAGE_KEY);
     if (savedPath) {
-      const ctx = await window.promptMama.rescanWorkspace(savedPath);
+      const ctx = await window.promptree.rescanWorkspace(savedPath);
       if (ctx) workspace.value = ctx;
     }
   } catch {
@@ -79,8 +86,29 @@ async function restoreLastWorkspaceIfPossible() {
 
 restoreLastWorkspaceIfPossible();
 
+async function readFile(ctx: WorkspaceContext, path: string) {
+  if (window.promptree?.isElectron) {
+    return (await window.promptree.readWorkspaceFile(ctx.rootPath, path)) ?? undefined;
+  }
+  return browserFiles.get(path)?.slice(0, 80 * 1024).text();
+}
+
+// Keep the local scan transient. Changing AI context always requires a separate check mark.
+async function readSourceFiles(ctx: WorkspaceContext, signal: AbortSignal) {
+  const sources = ctx.files.filter(file => isSourceFile(file.path));
+  const result: WorkspaceFileSummary[] = [];
+  for (let i = 0; i < sources.length; i += 8) {
+    signal.throwIfAborted();
+    const batch = await Promise.all(sources.slice(i, i + 8).map(async file => ({
+      ...file, content: file.content ?? await readFile(ctx, file.path).catch(() => undefined),
+    })));
+    result.push(...batch);
+  }
+  return result;
+}
+
 export function useWorkspace() {
-  const isElectron = computed(() => Boolean(window.promptMama?.isElectron));
+  const isElectron = computed(() => Boolean(window.promptree?.isElectron));
 
   const includedFileCount = computed(
     () => workspace.value?.files.filter((f) => f.included).length ?? 0
@@ -92,11 +120,11 @@ export function useWorkspace() {
   });
 
   async function pickWorkspaceElectron(): Promise<boolean> {
-    if (!window.promptMama?.isElectron) return false;
+    if (!window.promptree?.isElectron) return false;
     isScanning.value = true;
     scanError.value = '';
     try {
-      const ctx = await window.promptMama.pickWorkspace();
+      const ctx = await window.promptree.pickWorkspace();
       if (ctx) {
         workspace.value = ctx;
         localStorage.setItem(STORAGE_KEY, ctx.rootPath);
@@ -112,21 +140,21 @@ export function useWorkspace() {
   }
 
   async function rescanWorkspace() {
-    if (!workspace.value || !window.promptMama?.isElectron) return;
+    if (!workspace.value || !window.promptree?.isElectron) return;
     isScanning.value = true;
     scanError.value = '';
     try {
       const prevIncluded = new Set(
         workspace.value.files.filter((f) => f.included).map((f) => f.path)
       );
-      const ctx = await window.promptMama.rescanWorkspace(workspace.value.rootPath);
+      const ctx = await window.promptree.rescanWorkspace(workspace.value.rootPath);
       if (ctx) {
         for (const f of ctx.files) {
-          if (prevIncluded.has(f.path)) {
-            f.included = true;
+          f.included = prevIncluded.has(f.path);
+          if (f.included) {
             if (!f.content) {
               f.content =
-                (await window.promptMama.readWorkspaceFile(ctx.rootPath, f.path)) ?? undefined;
+                (await window.promptree.readWorkspaceFile(ctx.rootPath, f.path)) ?? undefined;
             }
           }
         }
@@ -152,14 +180,19 @@ export function useWorkspace() {
 
       const collected: WorkspaceFileSummary[] = [];
       const treeLines: string[] = [];
+      const nextFiles = new Map<string, File>();
+      // The input is cleared while key files are read asynchronously.
+      const files = Array.from(fileList);
 
-      for (let i = 0; i < fileList.length && collected.length < 250; i++) {
-        const file = fileList[i] as File & { webkitRelativePath?: string };
+      for (const file of files) {
+        if (collected.length >= 350) break;
         const relFull = file.webkitRelativePath || file.name;
         const rel = relFull.includes('/') ? relFull.slice(relFull.indexOf('/') + 1) : relFull;
         const segments = rel.split('/');
-        if (segments.some((s) => IGNORED_SEGMENTS.has(s))) continue;
+        if (segments.some((s) => IGNORED_SEGMENTS.has(s) || s.startsWith('.cache'))) continue;
+        if (/(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc)$|\.(?:pem|key|pfx|png|jpe?g|gif|webp|ico|svg|pdf|zip|tar|gz|7z|exe|dll|so|dylib|woff2?|ttf|eot|mp4|mp3|wav|lock)$/i.test(rel)) continue;
 
+        nextFiles.set(rel, file);
         treeLines.push(rel);
         const baseName = segments[segments.length - 1];
         const isKey = KEY_FILE_NAMES.has(baseName) && segments.length <= 2;
@@ -172,7 +205,7 @@ export function useWorkspace() {
         collected.push({
           path: rel,
           size: file.size,
-          included: isKey,
+          included: content !== undefined,
           content,
           isKeyFile: isKey,
         });
@@ -180,6 +213,7 @@ export function useWorkspace() {
 
       collected.sort((a, b) => Number(Boolean(b.isKeyFile)) - Number(Boolean(a.isKeyFile)) || a.path.localeCompare(b.path));
 
+      browserFiles = nextFiles;
       workspace.value = {
         rootPath: rootName,
         name: rootName,
@@ -202,19 +236,23 @@ export function useWorkspace() {
     if (!target) return;
 
     target.included = !target.included;
-    if (target.included && !target.content && window.promptMama?.isElectron) {
-      const text = await window.promptMama.readWorkspaceFile(
-        workspace.value.rootPath,
-        target.path
-      );
-      if (text !== null) {
-        target.content = text;
+    if (target.included && target.content === undefined) {
+      readingFiles.value++;
+      try {
+        target.content = await readFile(workspace.value, target.path);
+        if (target.content === undefined) throw new Error(filePath);
+      } catch (err) {
+        target.included = false;
+        scanError.value = err instanceof Error ? err.message : String(err);
+      } finally {
+        readingFiles.value--;
       }
     }
   }
 
   function clearWorkspace() {
     workspace.value = null;
+    browserFiles.clear();
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
@@ -233,6 +271,8 @@ export function useWorkspace() {
     rescanWorkspace,
     loadFromBrowserFiles,
     toggleFileInclusion,
+    readSourceFiles,
+    readingFiles,
     clearWorkspace,
   };
 }

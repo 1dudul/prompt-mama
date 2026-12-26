@@ -11,7 +11,7 @@ await build({
   platform: 'node',
   target: 'node20',
   format: 'esm',
-  outfile: path.join(pkgRoot, 'dist/prompt-mama-mcp.mjs'),
+  outfile: path.join(pkgRoot, 'dist/promptree-mcp.mjs'),
 });
 
-console.log('Bundled standalone MCP CLI -> dist/prompt-mama-mcp.mjs');
+console.log('Bundled standalone MCP CLI -> dist/promptree-mcp.mjs');

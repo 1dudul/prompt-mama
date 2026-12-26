@@ -140,11 +140,11 @@ registerExportAdapter({
   label: '结构化 JSON (含图谱)',
   description: '完整需求树、跨模块关系与总提示词',
   render: (p) => ({
-    filename: `${sanitizeFileBase(p.title)}.prompt-mama.json`,
+    filename: `${sanitizeFileBase(p.title)}.promptree.json`,
     mime: 'application/json;charset=utf-8',
     content: JSON.stringify(
       {
-        schema: 'prompt-mama/v1',
+        schema: 'promptree/v1',
         exportedAt: new Date().toISOString(),
         title: p.title,
         rawInput: p.rawInput,

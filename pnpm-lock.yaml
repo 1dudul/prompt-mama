@@ -23,7 +23,7 @@ importers:
 
   packages/desktop:
     dependencies:
-      '@prompt-mama/core':
+      '@promptree/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -42,7 +42,7 @@ importers:
 
   packages/mcp:
     dependencies:
-      '@prompt-mama/core':
+      '@promptree/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -58,7 +58,7 @@ importers:
 
   packages/web:
     dependencies:
-      '@prompt-mama/core':
+      '@promptree/core':
         specifier: workspace:*
         version: link:../core
       lucide-vue-next:

@@ -10,7 +10,7 @@ import {
   X,
   XCircle,
 } from 'lucide-vue-next';
-import type { McpSelfTestResult, McpServerInfo } from '@prompt-mama/core';
+import type { McpSelfTestResult, McpServerInfo } from '@promptree/core';
 import { useSession } from '@/composables/useSession';
 import { useI18n } from '@/composables/useI18n';
 
@@ -25,6 +25,10 @@ const localizedTools = computed(() =>
         { name: 'list_sessions', description: 'Search & list saved requirement sessions' },
         { name: 'list_templates', description: 'List reusable prompt/tree templates' },
         { name: 'update_module', description: 'Bidirectionally update nodes live on the canvas' },
+        { name: 'list_tasks', description: 'View assignments, ready tasks and validation issues' },
+        { name: 'analyze_impact', description: 'Trace affected tasks, owners and files' },
+        { name: 'claim_task', description: 'Claim one ready task for a named agent' },
+        { name: 'report_task', description: 'Report progress, blockers or request review' },
       ]
     : info.value?.tools ?? [
         { name: 'get_active_prompt', description: '读取当前活跃总提示词（自动填变量）' },
@@ -33,6 +37,10 @@ const localizedTools = computed(() =>
         { name: 'list_sessions', description: '检索所有历史需求会话' },
         { name: 'list_templates', description: '读取已保存的可复用模板库' },
         { name: 'update_module', description: '双向写回更新画布节点' },
+        { name: 'list_tasks', description: '查看任务分配、可领取节点与需求检查结果' },
+        { name: 'analyze_impact', description: '分析变更影响的模块、负责人与文件' },
+        { name: 'claim_task', description: '为指定 Agent 领取一个就绪任务' },
+        { name: 'report_task', description: '汇报进展、阻塞或提交人工验收' },
       ]
 );
 
@@ -53,9 +61,9 @@ const testResult = ref<McpSelfTestResult | null>(null);
 const copiedKey = ref('');
 
 async function loadInfo() {
-  if (!window.promptMama?.getMcpInfo) return;
+  if (!window.promptree?.getMcpInfo) return;
   try {
-    info.value = await window.promptMama.getMcpInfo();
+    info.value = await window.promptree.getMcpInfo();
   } catch {
     info.value = null;
   }
@@ -72,21 +80,21 @@ watch(
 );
 
 const cliPath = computed(
-  () => info.value?.cliScriptPath || '<path-to-prompt-mama>/packages/mcp/dist/prompt-mama-mcp.mjs'
+  () => info.value?.cliScriptPath || '<path-to-promptree>/packages/mcp/dist/promptree-mcp.mjs'
 );
 
 const snippetText = computed(() => {
   const scriptPath = cliPath.value;
   if (clientTab.value === 'claude') {
-    return `claude mcp add prompt-mama -- node "${scriptPath}"`;
+    return `claude mcp add promptree -- node "${scriptPath}"`;
   }
   if (clientTab.value === 'codex') {
-    return `codex mcp add prompt-mama -- node "${scriptPath}"`;
+    return `codex mcp add promptree -- node "${scriptPath}"`;
   }
   return JSON.stringify(
     {
       mcpServers: {
-        'prompt-mama': {
+        'promptree': {
           command: 'node',
           args: [scriptPath],
         },
@@ -99,27 +107,27 @@ const snippetText = computed(() => {
 
 async function copySnippet() {
   try {
-    if (window.promptMama?.copyText) {
-      await window.promptMama.copyText(snippetText.value);
+    if (window.promptree?.copyText) {
+      await window.promptree.copyText(snippetText.value);
     } else {
       await navigator.clipboard.writeText(snippetText.value);
     }
     copiedKey.value = clientTab.value;
-    notify('已复制 MCP 接入配置');
+    notify(locale.value === 'en' ? 'MCP configuration copied' : '已复制 MCP 接入配置');
     setTimeout(() => {
       if (copiedKey.value === clientTab.value) copiedKey.value = '';
     }, 1600);
   } catch {
-    notify('复制失败');
+    notify(locale.value === 'en' ? 'Copy failed' : '复制失败');
   }
 }
 
 async function runSelfTest() {
-  if (!window.promptMama?.testMcpServer) return;
+  if (!window.promptree?.testMcpServer) return;
   testing.value = true;
   testResult.value = null;
   try {
-    testResult.value = await window.promptMama.testMcpServer();
+    testResult.value = await window.promptree.testMcpServer();
     await loadInfo();
   } finally {
     testing.value = false;
@@ -173,7 +181,7 @@ async function runSelfTest() {
                 </span>
               </div>
               <div class="text-[11px] text-[var(--text-muted)] truncate">
-                {{ t('mcp.activeSummary', { title: activeSession.title || 'Prompt Mama', count: treeCounts.checked }) }}
+                {{ t('mcp.activeSummary', { title: activeSession.title || 'promptree', count: treeCounts.checked }) }}
               </div>
             </div>
 
@@ -276,7 +284,7 @@ async function runSelfTest() {
                 <div class="font-mono text-[11px] font-medium text-[var(--text-primary)]">
                   {{ tool.name }}
                 </div>
-                <div class="text-[10.5px] text-[var(--text-muted)] mt-0.5">
+                <div class="text-xs text-[var(--text-secondary)] mt-0.5">
                   {{ tool.description }}
                 </div>
               </div>
@@ -289,7 +297,7 @@ async function runSelfTest() {
           class="px-5 py-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-[11px] text-[var(--text-muted)]"
         >
           <span class="font-mono truncate max-w-[360px]">
-            {{ info?.stateFilePath || '~/.prompt-mama/state.json' }}
+            {{ info?.stateFilePath || '~/.promptree/state.json' }}
           </span>
           <button
             type="button"

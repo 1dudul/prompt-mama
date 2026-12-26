@@ -3,17 +3,19 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
-import type { McpSharedState } from '@prompt-mama/core';
-import { createPromptMamaMcpServer, readSharedState, writeSharedStateAtomic } from '../index.js';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { McpSharedState } from '@promptree/core';
+import { createPromptreeMcpServer, readSharedState, writeSharedStateAtomic } from '../index.js';
 
 function makeTempStateFile(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prompt-mama-mcp-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptree-mcp-'));
   return path.join(dir, 'state.json');
 }
 
 function seedState(filePath: string) {
   const state: McpSharedState = {
-    schema: 'prompt-mama-mcp-state/v1',
+    schema: 'promptree-mcp-state/v1',
     updatedAt: Date.now(),
     updatedBy: 'desktop',
     activeSessionId: 'sess_1',
@@ -97,14 +99,14 @@ function seedState(filePath: string) {
 test('MCP initialize, tools/list, resources/read and prompts/get succeed', () => {
   const file = makeTempStateFile();
   seedState(file);
-  const server = createPromptMamaMcpServer(file);
+  const server = createPromptreeMcpServer(file);
 
   const init = server.handleRequest({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } });
-  assert.equal((init?.result as { serverInfo: { name: string } }).serverInfo.name, 'prompt-mama-mcp');
+  assert.equal((init?.result as { serverInfo: { name: string } }).serverInfo.name, 'promptree-mcp');
 
   const toolsRes = server.handleRequest({ id: 2, method: 'tools/list' });
   const tools = (toolsRes?.result as { tools: Array<{ name: string }> }).tools;
-  assert.ok(tools.length >= 6);
+  assert.equal(tools.length, 10);
 
   const activeRes = server.handleRequest({
     id: 3,
@@ -126,7 +128,7 @@ test('MCP initialize, tools/list, resources/read and prompts/get succeed', () =>
   const resRead = server.handleRequest({
     id: 5,
     method: 'resources/read',
-    params: { uri: 'prompt-mama://active/prompt' },
+    params: { uri: 'promptree://active/prompt' },
   });
   const resText = (resRead?.result as { contents: Array<{ text: string }> }).contents[0].text;
   assert.ok(resText.includes('Vue 3'));
@@ -143,7 +145,7 @@ test('MCP initialize, tools/list, resources/read and prompts/get succeed', () =>
 test('MCP update_module writes back atomically to shared state', () => {
   const file = makeTempStateFile();
   seedState(file);
-  const server = createPromptMamaMcpServer(file);
+  const server = createPromptreeMcpServer(file);
 
   const updateRes = server.handleRequest({
     id: 7,
@@ -165,4 +167,159 @@ test('MCP update_module writes back atomically to shared state', () => {
   const dragNode = reloaded?.sessions[0].tree[0].children[0];
   assert.equal(dragNode?.children.length, 1);
   assert.equal(dragNode?.children[0].label, '键盘无障碍排序');
+});
+
+type ToolResult = { isError?: boolean; content: Array<{ text: string }> };
+function call(file: string, name: string, args: Record<string, unknown> = {}, expectError = false) {
+  const result = createPromptreeMcpServer(file).handleRequest({
+    id: 1, method: 'tools/call', params: { name, arguments: args },
+  })?.result as ToolResult;
+  assert.equal(Boolean(result.isError), expectError, result.content[0].text);
+  return result.content[0].text;
+}
+
+test('active spec is rebuilt after changing the tree, on all three MCP read paths', () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  const data = readSharedState(file)!;
+  const session = data.sessions[0];
+  session.treeDirty = true;
+  session.tree[0].checked = session.tree[0].children[0].checked = false;
+  session.tree[1].criteria = ['重启后保留数据'];
+  writeSharedStateAtomic(data, file);
+  const server = createPromptreeMcpServer(file);
+  const resource = server.handleRequest({
+    id: 2, method: 'resources/read', params: { uri: 'promptree://active/prompt' },
+  })?.result as { contents: Array<{ text: string }> };
+  const prompt = server.handleRequest({
+    id: 3, method: 'prompts/get', params: { name: 'active-spec' },
+  })?.result as { messages: Array<{ content: { text: string } }> };
+  for (const text of [call(file, 'get_active_prompt'), resource.contents[0].text, prompt.messages[0].content.text]) {
+    assert.match(text, /重启后保留数据/);
+    assert.doesNotMatch(text, /拖拽/);
+  }
+});
+
+test('locked specifications survive MCP writes, and out-of-scope children cannot be claimed', () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  const data = readSharedState(file)!;
+  const parent = data.sessions[0].tree[0];
+  for (const decision of ['locked', 'undecided', 'excluded'] as const) {
+    parent.decision = decision;
+    writeSharedStateAtomic(data, file);
+    call(file, 'update_module', { query: 'n_drag', prompt: 'override' }, true);
+    call(file, 'update_module', { query: 'n_board', checked: false }, true);
+    if (decision !== 'locked') call(file, 'claim_task', { agent: 'A', nodeId: 'n_drag' }, true);
+    assert.deepEqual(readSharedState(file), data);
+  }
+  parent.decision = 'auto';
+  parent.children[0].decision = 'locked';
+  writeSharedStateAtomic(data, file);
+  call(file, 'update_module', { query: 'n_board', checked: false }, true);
+  call(file, 'update_module', { query: 'n_store', sessionId: 'missing', checked: false }, true);
+  call(file, 'claim_task', { sessionId: 'missing', agent: 'A' }, true);
+  assert.deepEqual(readSharedState(file), data);
+});
+
+test('queue and impact share the checked dependency graph; acceptance unlocks a preassigned node', () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  const data = readSharedState(file)!;
+  const session = data.sessions[0];
+  session.relations[0].type = 'depends';
+  const drag = session.tree[0].children[0];
+  drag.decision = 'locked';
+  drag.criteria = ['在 {{框架}} 下测试'];
+  drag.assignee = 'A';
+  const storage = session.tree[1];
+  storage.checked = false;
+  writeSharedStateAtomic(data, file);
+  const queue = JSON.parse(call(file, 'list_tasks'));
+  assert.deepEqual(queue.ready, []);
+  assert.equal(queue.issues[0].type, 'depends');
+  const impact = JSON.parse(call(file, 'analyze_impact', { nodeId: 'n_store' }));
+  assert.deepEqual(impact.affected.map((t: { nodeId: string }) => t.nodeId).sort(), ['n_board', 'n_drag']);
+  storage.checked = true;
+  storage.status = 'review';
+  writeSharedStateAtomic(data, file);
+  call(file, 'claim_task', { agent: 'A' }, true);
+  storage.status = 'accepted';
+  writeSharedStateAtomic(data, file);
+  call(file, 'claim_task', { agent: 'B', nodeId: 'n_drag' }, true);
+  const claimed = JSON.parse(call(file, 'claim_task', { agent: 'A' }));
+  assert.equal(claimed.nodeId, 'n_drag');
+  assert.equal(claimed.status, 'running');
+  assert.deepEqual(claimed.criteria, ['在 Vue 3 下测试']);
+  assert.equal(claimed.relations[0].type, 'depends');
+  assert.match(claimed.context[0].prompt, /Vue 3/);
+});
+
+test('report_task enforces ownership and human acceptance, persists history and affected files', () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  const ref = { agent: 'Alice', nodeId: 'n_drag', sessionId: 'sess_1' };
+  call(file, 'claim_task', ref);
+  const before = readSharedState(file)!;
+  const report = { ...ref, message: 'ok', status: 'review', files: ['app.ts'] };
+  call(file, 'claim_task', ref, true);
+  call(file, 'report_task', { ...report, status: 'accepted' }, true);
+  call(file, 'report_task', { ...report, agent: 'Bob' }, true);
+  call(file, 'report_task', { ...report, files: [42] }, true);
+  call(file, 'update_module', { query: 'n_board', checked: false }, true);
+  assert.deepEqual(readSharedState(file), before);
+  call(file, 'report_task', { ...report, status: 'blocked', files: ['test.ts'], message: 'pending' });
+  call(file, 'report_task', report);
+  call(file, 'report_task', report, true);
+  const data = readSharedState(file)!;
+  assert.ok(data.updatedAt > before.updatedAt);
+  const node = data.sessions[0].tree[0].children[0];
+  assert.equal(node.status, 'review');
+  assert.deepEqual(node.files, ['test.ts', 'app.ts']);
+  assert.deepEqual(node.history?.map(h => h.status), ['running', 'blocked', 'review']);
+  assert.equal(node.history?.at(-1)?.actor, 'Alice');
+});
+
+test('resuming a blocked task rechecks competing file reservations', () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  const data = readSharedState(file)!;
+  const tree = data.sessions[0].tree;
+  tree[0].children[0].files = tree[1].files = ['shared.ts'];
+  writeSharedStateAtomic(data, file);
+  const drag = { agent: 'A', nodeId: 'n_drag' };
+  const store = { agent: 'B', nodeId: 'n_store' };
+  call(file, 'claim_task', drag);
+  call(file, 'claim_task', store, true);
+  call(file, 'report_task', { ...drag, status: 'blocked', message: 'paused' });
+  call(file, 'claim_task', store);
+  call(file, 'report_task', { ...drag, status: 'running', message: 'resume' }, true);
+  assert.equal(readSharedState(file)!.sessions[0].tree[0].children[0].status, 'blocked');
+});
+
+test('concurrent stdio clients cannot claim the same task', async () => {
+  const file = makeTempStateFile();
+  seedState(file);
+  function claim(agent: string) {
+    return new Promise<ToolResult>((resolve, reject) => {
+      const child = spawn(process.execPath, [fileURLToPath(new URL('../cli.js', import.meta.url))], {
+        env: { ...process.env, PROMPTREE_STATE_FILE: file }, windowsHide: true, timeout: 10000,
+      });
+      let output = '';
+      child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+      child.on('error', reject);
+      child.on('close', code => {
+        if (code !== 0) return reject(new Error('MCP exit: ' + code));
+        try { resolve(JSON.parse(output).result); } catch (error) { reject(error); }
+      });
+      child.stdin.end(JSON.stringify({
+        id: 1, method: 'tools/call', params: { name: 'claim_task', arguments: { agent, nodeId: 'n_drag' } },
+      }) + '\n');
+    });
+  }
+  const outcomes = await Promise.all(['A', 'B', 'C', 'D'].map(claim));
+  const winners = outcomes.filter(result => !result.isError);
+  assert.equal(winners.length, 1);
+  assert.equal(JSON.parse(winners[0].content[0].text).assignee, readSharedState(file)?.sessions[0].tree[0].children[0].assignee);
+  assert.equal(fs.existsSync(file + '.lock'), false);
 });

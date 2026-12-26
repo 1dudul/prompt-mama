@@ -1,6 +1,11 @@
 import {
   applyPromptVariables,
-  assemblePromptFromTree,
+  allNodes,
+  effectivePrompt,
+  nodePath,
+  protectedPath,
+  recordEvent,
+  setChecked,
   countCheckedNodes,
   createNodeId,
   findNodePath,
@@ -10,13 +15,13 @@ import {
   type FeatureNode,
   type McpSharedState,
   type SessionRecord,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 import {
   getDefaultStateFilePath,
   readSharedState,
   resolveSession,
-  writeSharedStateAtomic,
 } from './store.js';
+import { mutateSession, taskTools } from './tasks.js';
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -79,29 +84,23 @@ function findNodeFuzzy(
 }
 
 function getEffectiveFinalPrompt(state: McpSharedState, session: SessionRecord): string {
-  const base = session.finalPrompt?.trim()
-    ? session.finalPrompt
-    : session.tree.length > 0
-      ? assemblePromptFromTree({
-          rawInput: session.rawInput,
-          nodes: session.tree,
-          relations: session.relations ?? [],
-        })
-      : session.rawInput;
+  const base = effectivePrompt(session);
   return applyPromptVariables(base || '', state.variableValues ?? {}).trim();
 }
 
-export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePath()) {
+export function createPromptreeMcpServer(stateFilePath = getDefaultStateFilePath()) {
   const tools = new Map<string, McpToolDefinition>();
 
   function registerTool(def: McpToolDefinition) {
     tools.set(def.name, def);
   }
 
+  for (const tool of taskTools) registerTool(tool);
+
   registerTool({
     name: 'get_active_prompt',
     description:
-      'Get the finalized, variable-substituted specification prompt from Prompt Mama (current active session or specified sessionId). Use this before implementing a task designed in Prompt Mama.',
+      'Get the finalized, variable-substituted specification prompt from promptree (current active session or specified sessionId). Use this before implementing a task designed in promptree.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -116,7 +115,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const session = resolveSession(state, typeof args.sessionId === 'string' ? args.sessionId : undefined);
       if (!state || !session) {
         return textResult(
-          'Prompt Mama 尚未同步任何会话。请先打开 Prompt Mama 桌面端并生成需求树或总提示词。',
+          'promptree 尚未同步任何会话。请先打开 promptree 桌面端并生成需求树或总提示词。',
           true
         );
       }
@@ -124,7 +123,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const finalPrompt = getEffectiveFinalPrompt(state, session);
       const counts = countCheckedNodes(session.tree);
       const headerLines = [
-        `# Prompt Mama 活跃任务：${session.title || '未命名'}`,
+        `# promptree 活跃任务：${session.title || '未命名'}`,
         `- Session ID: \`${session.id}\``,
         `- 已勾选模块: ${counts.checked} / ${counts.total}`,
         `- 跨模块关系: ${(session.relations ?? []).length} 条`,
@@ -144,7 +143,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
   registerTool({
     name: 'get_node_prompt',
     description:
-      'Get the dedicated prompt, sub-modules, and cross-module relations for one specific node/module in Prompt Mama by node ID or name.',
+      'Get the dedicated prompt, sub-modules, and cross-module relations for one specific node/module in promptree by node ID or name.',
     inputSchema: {
       type: 'object',
       required: ['query'],
@@ -166,7 +165,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const state = readSharedState(ctx.stateFilePath);
       const session = resolveSession(state, typeof args.sessionId === 'string' ? args.sessionId : undefined);
       if (!state || !session) {
-        return textResult('Prompt Mama 尚未同步任何会话。', true);
+        return textResult('promptree 尚未同步任何会话。', true);
       }
 
       const found = findNodeFuzzy(session.tree, query);
@@ -189,32 +188,32 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
           ? serializeTreeToOutline(found.node.children, { onlyChecked: false })
           : '';
 
-      const promptText = applyPromptVariables(
-        found.node.prompt || `实现「${found.node.label}」功能。`,
-        state.variableValues ?? {}
-      );
+      const promptText = found.node.prompt || '实现「' + found.node.label + '」功能。';
 
       const out = [
         `## 模块：${found.path.join(' / ')}`,
         `- Node ID: \`${found.node.id}\``,
         `- 状态: ${found.node.checked ? '已勾选纳入' : '未勾选（备选）'}`,
         '',
+        '- ' + (found.node.decision ?? 'auto') + ' · ' + (found.node.status ?? 'todo') + ' · ' + (found.node.assignee || '未分配'),
         '### 模块专属提示词',
         promptText,
+        ...(found.node.criteria ?? []).map(c => '- 验收：' + c),
+        ...(found.node.files ?? []).map(f => '- 文件：' + f),
         relLines.length > 0 ? `\n### 直接跨模块关系\n${relLines.join('\n')}` : '',
         childrenOutline ? `\n### 下级子模块\n${childrenOutline}` : '',
       ]
         .filter(Boolean)
         .join('\n');
 
-      return textResult(out);
+      return textResult(applyPromptVariables(out, state.variableValues ?? {}));
     },
   });
 
   registerTool({
     name: 'list_tree_modules',
     description:
-      'Inspect the complete hierarchical feature tree (with node IDs, checked status) and cross-module relations of the active Prompt Mama session.',
+      'Inspect the complete hierarchical feature tree (with node IDs, checked status) and cross-module relations of the active promptree session.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -232,7 +231,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const state = readSharedState(ctx.stateFilePath);
       const session = resolveSession(state, typeof args.sessionId === 'string' ? args.sessionId : undefined);
       if (!state || !session) {
-        return textResult('Prompt Mama 尚未同步任何会话。', true);
+        return textResult('promptree 尚未同步任何会话。', true);
       }
 
       const onlyChecked = Boolean(args.onlyChecked);
@@ -268,7 +267,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
   registerTool({
     name: 'list_sessions',
     description:
-      'List all saved requirement sessions in Prompt Mama so you can locate and load a specific project specification.',
+      'List all saved requirement sessions in promptree so you can locate and load a specific project specification.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -281,7 +280,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
     handler: (args, ctx) => {
       const state = readSharedState(ctx.stateFilePath);
       if (!state || state.sessions.length === 0) {
-        return textResult('当前没有已保存的 Prompt Mama 会话。');
+        return textResult('当前没有已保存的 promptree 会话。');
       }
       const kw = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
       const filtered = kw
@@ -304,7 +303,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
 
   registerTool({
     name: 'list_templates',
-    description: 'List reusable prompt/tree templates saved in Prompt Mama.',
+    description: 'List reusable prompt/tree templates saved in promptree.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -325,7 +324,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
   registerTool({
     name: 'update_module',
     description:
-      'Bidirectionally update a module in Prompt Mama (toggle checked status, refine its prompt, or append a child module). Changes sync live to the open Prompt Mama desktop canvas.',
+      'Bidirectionally update a module in promptree (toggle checked status, refine its prompt, or append a child module). Changes sync live to the open promptree desktop canvas.',
     inputSchema: {
       type: 'object',
       required: ['query'],
@@ -356,65 +355,54 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
         },
       },
     },
-    handler: (args, ctx) => {
+    handler: (args, ctx) => mutateSession(ctx.stateFilePath, args, (session) => {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query) return textResult('缺少 query 参数。', true);
-
-      const state = readSharedState(ctx.stateFilePath);
-      const session = resolveSession(state, typeof args.sessionId === 'string' ? args.sessionId : undefined);
-      if (!state || !session) {
-        return textResult('Prompt Mama 尚未同步任何会话。', true);
+      const nodes = allNodes(session.tree);
+      const exact = nodes.find(n => n.id === query);
+      const matches = exact ? [exact] : nodes.filter(n => n.label.trim() === query);
+      if (matches.length !== 1) return textResult('模块不存在或有重名，请提供唯一节点 ID。', true);
+      const node = matches[0];
+      const path = nodePath(session.tree, node.id);
+      const scope = [...path, ...allNodes(node.children)];
+      if (protectedPath(session.tree, node.id) || scope.some(n => (n.decision ?? 'auto') !== 'auto')) {
+        return textResult('此分支包含受保护的用户决策，请在工作台确认后再修改。', true);
       }
-
-      const found = findNodeFuzzy(session.tree, query);
-      if (!found) {
-        return textResult(`未找到匹配「${query}」的节点。`, true);
+      if (scope.some(n => (n.status ?? 'todo') !== 'todo' || n.assignee)) {
+        return textResult('已分配、执行中或已验收的任务需先由用户重置。', true);
       }
-
       const changes: string[] = [];
       if (typeof args.checked === 'boolean') {
-        found.node.checked = args.checked;
-        changes.push(`checked=${args.checked}`);
+        if (!setChecked(session.tree, node.id, args.checked)) return textResult('无法修改选择状态。', true);
+        changes.push('checked=' + args.checked);
       }
       if (typeof args.prompt === 'string' && args.prompt.trim()) {
-        found.node.prompt = args.prompt.trim();
-        changes.push('已更新模块提示词');
+        node.originalPrompt ??= node.prompt;
+        changes.push(node.prompt + ' → ' + args.prompt.trim());
+        node.prompt = args.prompt.trim();
       }
       if (typeof args.addChildLabel === 'string' && args.addChildLabel.trim()) {
         const label = args.addChildLabel.trim();
-        found.node.children.push({
-          id: createNodeId('mcp'),
-          label,
-          prompt:
-            typeof args.addChildPrompt === 'string' && args.addChildPrompt.trim()
-              ? args.addChildPrompt.trim()
-              : `实现「${label}」子模块功能。`,
-          checked: true,
-          expanded: true,
-          children: [],
+        if (nodes.some(n => n.label.trim().toLowerCase() === label.toLowerCase())) {
+          return textResult('已有同名节点，请使用不同名称。', true);
+        }
+        const checked = args.checked !== false;
+        node.children.push({
+          id: createNodeId('mcp'), label, checked,
+          prompt: typeof args.addChildPrompt === 'string' && args.addChildPrompt.trim()
+            ? args.addChildPrompt.trim() : '实现「' + label + '」子模块功能。',
+          expanded: true, children: [],
         });
-        found.node.expanded = true;
-        found.node.checked = true;
-        changes.push(`已添加子模块「${label}」`);
+        node.expanded = true;
+        if (checked) for (const ancestor of path) ancestor.checked = true;
+        changes.push('已添加子模块「' + label + '」');
       }
-
-      if (changes.length === 0) {
-        return textResult('未指定任何修改字段（checked / prompt / addChildLabel）。', true);
-      }
-
+      if (!changes.length) return textResult('未指定任何修改字段。', true);
+      recordEvent(node, 'MCP', changes.join('，'));
       session.treeDirty = true;
-      session.updatedAt = Date.now();
-      session.finalPrompt = assemblePromptFromTree({
-        rawInput: session.rawInput,
-        nodes: session.tree,
-        relations: session.relations ?? [],
-      });
-      state.updatedAt = Date.now();
-      state.updatedBy = 'mcp';
-
-      writeSharedStateAtomic(state, ctx.stateFilePath);
-      return textResult(`已更新节点「${found.node.label}」(${changes.join('，')}) 并同步到 Prompt Mama。`);
-    },
+      session.finalPrompt = effectivePrompt(session);
+      return textResult('已更新节点「' + node.label + '」' + changes.join('，'));
+    }),
   });
 
   function listToolsSummary() {
@@ -449,7 +437,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
             prompts: { listChanged: false },
           },
           serverInfo: {
-            name: 'prompt-mama-mcp',
+            name: 'promptree-mcp',
             version: '0.1.0',
           },
         },
@@ -501,13 +489,13 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
         result: {
           resources: [
             {
-              uri: 'prompt-mama://active/prompt',
+              uri: 'promptree://active/prompt',
               name: 'Active Final Prompt',
               description: '当前活跃需求会话的最终总提示词（已自动替换变量）',
               mimeType: 'text/markdown',
             },
             {
-              uri: 'prompt-mama://active/tree',
+              uri: 'promptree://active/tree',
               name: 'Active Prompt Tree & Relations (JSON)',
               description: '当前活跃需求会话的完整树结构与跨模块关系图谱',
               mimeType: 'application/json',
@@ -522,7 +510,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const state = readSharedState(stateFilePath);
       const session = resolveSession(state);
 
-      if (uri === 'prompt-mama://active/prompt') {
+      if (uri === 'promptree://active/prompt') {
         const text = state && session ? getEffectiveFinalPrompt(state, session) : '';
         return {
           jsonrpc: '2.0',
@@ -533,7 +521,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
         };
       }
 
-      if (uri === 'prompt-mama://active/tree') {
+      if (uri === 'promptree://active/tree') {
         const payload = session
           ? {
               id: session.id,
@@ -573,7 +561,7 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
           prompts: [
             {
               name: 'active-spec',
-              description: '直接注入 Prompt Mama 当前活跃需求的总提示词规格书',
+              description: '直接注入 promptree 当前活跃需求的总提示词规格书',
               arguments: [],
             },
           ],
@@ -595,12 +583,12 @@ export function createPromptMamaMcpServer(stateFilePath = getDefaultStateFilePat
       const text =
         state && session
           ? getEffectiveFinalPrompt(state, session)
-          : '当前 Prompt Mama 暂无活跃规格书。';
+          : '当前 promptree 暂无活跃规格书。';
       return {
         jsonrpc: '2.0',
         id,
         result: {
-          description: session?.title || 'Prompt Mama Active Spec',
+          description: session?.title || 'promptree Active Spec',
           messages: [
             {
               role: 'user',

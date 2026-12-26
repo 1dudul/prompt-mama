@@ -88,6 +88,7 @@ export async function loadLocalSkills(): Promise<LocalSkillEntry[]> {
       : path.resolve(__dirname, '../../../skills');
   const home = os.homedir();
   const candidates: Array<{ dir: string; source: 'builtin' | 'local' }> = [
+    { dir: path.join(home, '.promptree', 'skills'), source: 'local' },
     { dir: path.join(home, '.prompt-mama', 'skills'), source: 'local' },
     { dir: repoSkillsDir, source: 'builtin' },
     { dir: path.join(home, '.gemini', 'config', 'skills'), source: 'local' },
@@ -121,7 +122,7 @@ export async function saveCustomSkill(input: {
   const cleanDesc = (input.description || '').replace(/\r?\n/g, ' ').trim();
   const cleanContent = input.content.trim();
 
-  const skillDir = path.join(os.homedir(), '.prompt-mama', 'skills', cleanName);
+  const skillDir = path.join(os.homedir(), '.promptree', 'skills', cleanName);
   await fs.mkdir(skillDir, { recursive: true });
   const filePath = path.join(skillDir, 'SKILL.md');
   const md = `---

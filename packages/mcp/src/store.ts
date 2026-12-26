@@ -1,13 +1,31 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { McpSharedState, SessionRecord } from '@prompt-mama/core';
+import type { McpSharedState, SessionRecord } from '@promptree/core';
 
 export function getDefaultStateFilePath(): string {
-  if (process.env.PROMPT_MAMA_STATE_FILE?.trim()) {
-    return path.resolve(process.env.PROMPT_MAMA_STATE_FILE.trim());
+  const override = process.env.PROMPTREE_STATE_FILE?.trim() || process.env.PROMPT_MAMA_STATE_FILE?.trim();
+  if (override) return path.resolve(override);
+  return path.join(os.homedir(), '.promptree', 'state.json');
+}
+
+// Same lock as desktop/src/mcpBridge.ts. Atomic rename alone cannot prevent two
+// MCP processes reading the same queued task and both saying they claimed it.
+export function withStateLock<T>(filePath: string, run: () => T): T {
+  const lock = filePath + '.lock';
+  const deadline = Date.now() + 2000;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      if (Date.now() >= deadline) throw new Error('State is busy. Retry or check the lock owner in ' + lock);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
-  return path.join(os.homedir(), '.prompt-mama', 'state.json');
+  try { return run(); } finally { fs.unlinkSync(lock); }
 }
 
 export function readSharedState(filePath = getDefaultStateFilePath()): McpSharedState | null {
@@ -28,7 +46,7 @@ export function writeSharedStateAtomic(
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
+  fs.writeFileSync(tmpPath, JSON.stringify(state), { mode: 0o600 });
   fs.renameSync(tmpPath, filePath);
 }
 
@@ -37,10 +55,7 @@ export function resolveSession(
   sessionId?: string
 ): SessionRecord | null {
   if (!state || state.sessions.length === 0) return null;
-  if (sessionId) {
-    const byId = state.sessions.find((s) => s.id === sessionId);
-    if (byId) return byId;
-  }
+  if (sessionId !== undefined) return state.sessions.find((s) => s.id === sessionId) ?? null;
   return (
     state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0]
   );

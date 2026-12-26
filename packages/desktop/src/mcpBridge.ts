@@ -6,38 +6,69 @@ import type {
   McpSelfTestResult,
   McpServerInfo,
   McpSharedState,
-} from '@prompt-mama/core';
+} from '@promptree/core';
 
 let lastDesktopWriteTs = 0;
 
 export function getMcpStateFilePath(): string {
-  return path.join(os.homedir(), '.prompt-mama', 'state.json');
+  const override = process.env.PROMPTREE_STATE_FILE?.trim() || process.env.PROMPT_MAMA_STATE_FILE?.trim();
+  if (override) return path.resolve(override);
+  return path.join(os.homedir(), '.promptree', 'state.json');
+}
+
+// Same lock as mcp/src/store.ts. Atomic rename alone cannot prevent two
+// MCP processes reading the same queued task and both saying they claimed it.
+function withStateLock<T>(filePath: string, run: () => T): T {
+  const lock = filePath + '.lock';
+  const deadline = Date.now() + 250;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      if (Date.now() >= deadline) throw new Error('State is busy. Retry or check the lock owner in ' + lock);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try { return run(); } finally { fs.unlinkSync(lock); }
 }
 
 export function getMcpCliScriptPath(): string {
   if (process.versions?.electron && process.resourcesPath) {
-    const packagedPath = path.join(process.resourcesPath, 'mcp', 'prompt-mama-mcp.mjs');
+    const packagedPath = path.join(process.resourcesPath, 'mcp', 'promptree-mcp.mjs');
     if (fs.existsSync(packagedPath)) return packagedPath;
   }
-  const bundled = path.resolve(__dirname, '../../mcp/dist/prompt-mama-mcp.mjs');
+  const bundled = path.resolve(__dirname, '../../mcp/dist/promptree-mcp.mjs');
   if (fs.existsSync(bundled)) return bundled;
   return path.resolve(__dirname, '../../mcp/dist/cli.js');
 }
 
-export function writeMcpSharedState(state: McpSharedState): void {
+// The renderer sends the version of the last MCP snapshot it has applied.
+// Refuse a stale canvas write and return the newer agent snapshot to the caller.
+export function writeMcpSharedState(state: McpSharedState): McpSharedState | null {
   const filePath = getMcpStateFilePath();
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const payload: McpSharedState = {
-    ...state,
-    schema: 'prompt-mama-mcp-state/v1',
-    updatedAt: Date.now(),
-    updatedBy: 'desktop',
-  };
-  lastDesktopWriteTs = payload.updatedAt;
-  const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf-8');
-  fs.renameSync(tmp, filePath);
+  return withStateLock(filePath, () => {
+    const latest = fs.existsSync(filePath)
+      ? JSON.parse(fs.readFileSync(filePath, 'utf8')) as McpSharedState
+      : null;
+    if (latest?.updatedBy === 'mcp' && latest.updatedAt > (state.updatedAt || 0)) {
+      lastDesktopWriteTs = latest.updatedAt;
+      return latest;
+    }
+    const payload: McpSharedState = {
+      ...state,
+      schema: 'promptree-mcp-state/v1',
+      updatedAt: Math.max(Date.now(), (latest?.updatedAt || 0) + 1),
+      updatedBy: 'desktop',
+    };
+    const tmp = filePath + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+    lastDesktopWriteTs = payload.updatedAt;
+    return null;
+  });
 }
 
 export function startMcpStateWatcher(
@@ -88,6 +119,10 @@ const MCP_TOOLS_META = [
   { name: 'list_sessions', description: '检索所有历史需求会话' },
   { name: 'list_templates', description: '列出已保存的可复用模板库' },
   { name: 'update_module', description: '双向写回：更新节点勾选/提示词/新增子模块' },
+  { name: 'list_tasks', description: '查看任务分配、可领取节点与需求检查结果' },
+  { name: 'analyze_impact', description: '分析变更影响的模块、负责人与文件' },
+  { name: 'claim_task', description: '为指定 Agent 领取一个就绪任务' },
+  { name: 'report_task', description: '汇报进展、阻塞或提交人工验收' },
 ];
 
 export function getMcpServerInfo(): McpServerInfo {
@@ -197,7 +232,7 @@ export async function runMcpSelfTest(): Promise<McpSelfTestResult> {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: { protocolVersion: '2024-11-05', clientInfo: { name: 'prompt-mama-selftest', version: '0.1.0' } },
+      params: { protocolVersion: '2024-11-05', clientInfo: { name: 'promptree-selftest', version: '0.1.0' } },
     });
     const req2 = JSON.stringify({
       jsonrpc: '2.0',

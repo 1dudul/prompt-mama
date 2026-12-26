@@ -40,11 +40,9 @@ export interface SavingsBreakdown {
   savedPercent: number;
 }
 
-/**
- * Estimates how much money the user saved by running interactive clarification
- * on the cheap model instead of burning ~3x multi-turn context on the expensive model.
- */
+/** Compare token counts at two rates. Without measured baseline usage this is only a price comparison. */
 export function calculateSavings(params: {
+  baselineUsage?: { inputTokens: number; outputTokens: number };
   cheapInputTokens: number;
   cheapOutputTokens: number;
   cheapModel: Pick<ModelConfig, 'inputPricePer1M' | 'outputPricePer1M'>;
@@ -55,10 +53,9 @@ export function calculateSavings(params: {
     params.cheapOutputTokens,
     params.cheapModel
   );
-  // Without clarification, vague prompting typically causes at least 1.8x wasted rework turns on expensive model
   const hypotheticalExpensiveCostUsd = estimateCostUsd(
-    Math.round(params.cheapInputTokens * 1.6),
-    Math.round(params.cheapOutputTokens * 1.8),
+    params.baselineUsage?.inputTokens ?? params.cheapInputTokens,
+    params.baselineUsage?.outputTokens ?? params.cheapOutputTokens,
     params.expensiveModel
   );
   const savedUsd = Math.max(0, hypotheticalExpensiveCostUsd - cheapCostUsd);
