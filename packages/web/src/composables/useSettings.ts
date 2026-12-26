@@ -5,6 +5,7 @@ import {
   type DecomposeLimits,
   type ModelConfig,
   type ProviderId,
+  type ProjectAssistant,
 } from '@promptree/core';
 
 const STORAGE_KEY = 'promptree_settings_v7';
@@ -15,6 +16,8 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   locale: AppLocale;
   model: ModelConfig;
+  projectAssistant: ProjectAssistant;
+  modelRevision: string;
   decomposeLimits: DecomposeLimits;
   autoAssembleAfterDecompose: boolean;
 }
@@ -46,6 +49,8 @@ function loadSettings(): AppSettings {
     theme: 'light',
     locale: detectInitialLocale(),
     model: defaultModel,
+    projectAssistant: 'codex',
+    modelRevision: 'initial',
     decomposeLimits: createDefaultLimits(),
     autoAssembleAfterDecompose: false,
   };
@@ -63,6 +68,7 @@ function loadSettings(): AppSettings {
       ...parsed,
       locale: parsed.locale === 'en' || parsed.locale === 'zh' ? parsed.locale : defaults.locale,
       model: mergedModel,
+      projectAssistant: parsed.projectAssistant === 'claude' || parsed.projectAssistant === 'model' ? parsed.projectAssistant : 'codex',
       decomposeLimits: {
         ...defaults.decomposeLimits,
         ...(parsed.decomposeLimits ?? {}),
@@ -74,6 +80,11 @@ function loadSettings(): AppSettings {
 }
 
 const settings = reactive<AppSettings>(loadSettings());
+
+// Sessions pin the destination, never the URL or key. A different endpoint needs explicit selection.
+watch(() => [settings.model.protocol, settings.model.providerId, settings.model.baseUrl, settings.model.model], () => {
+  settings.modelRevision = crypto.randomUUID?.() ?? String(Date.now());
+}, {flush:'sync'});
 
 function applyTheme(theme: 'dark' | 'light') {
   const root = document.documentElement;

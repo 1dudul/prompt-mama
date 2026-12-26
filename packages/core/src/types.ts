@@ -161,9 +161,15 @@ export interface PromptTemplate {
   exampleInput: string;
 }
 
+export type ProjectCli = 'codex' | 'claude';
+export type ProjectAssistant = ProjectCli | 'model';
+
 export interface ProjectLink {
   root: string;
-  mode: 'local' | 'codex';
+  mode: 'local' | ProjectAssistant;
+  // Offline maps still support explicit editing, but never use an AI for background sync.
+  editor?: ProjectAssistant;
+  modelRevision?: string;
   revisions: Record<string, string>;
   syncedAt: number;
   paused?: boolean;

@@ -10,6 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import { assistants, assistantName, assistantDestination, askProjectAI } from '@/composables/projectAI';
 import { useProject } from '@/composables/useProject';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
@@ -53,7 +54,7 @@ const {
 
 const fileQuery = ref('');
 const folderInputRef = ref<HTMLInputElement | null>(null);
-const mapping = ref<'local' | 'ai' | 'codex' | null>(null);
+const mapping = ref<'local' | 'ai' | 'live' | null>(null);
 const mapError = ref('');
 const sourceCount = computed(() => workspace.value?.files.filter(f => isSourceFile(f.path)).length ?? 0);
 const excerptCount = computed(() => workspace.value?.files.filter(f => f.included && f.content?.trim()).length ?? 0);
@@ -65,7 +66,7 @@ watch([() => props.open, workspace], () => {
   mapError.value = '';
 });
 
-async function generateTree(mode: 'local' | 'ai' | 'codex') {
+async function generateTree(mode: 'local' | 'ai' | 'live') {
   const ctx = workspace.value;
   if (!ctx || job.value || mapping.value || isScanning.value || readingFiles.value) return;
   job.value = 'map';
@@ -75,15 +76,17 @@ async function generateTree(mode: 'local' | 'ai' | 'codex') {
   const signal = controller.signal;
   try {
     let result, project: ProjectLink | undefined;
+    const provider = settings.projectAssistant;
+    const modelRevision = provider === 'model' ? settings.modelRevision : undefined;
     if (mode !== 'ai') {
       const fresh = isElectron.value ? await window.promptree!.rescanWorkspace(ctx.rootPath) : ctx;
       if (!fresh) throw new Error('Project unavailable');
       const sources = await readSourceFiles(fresh,signal);
       signal.throwIfAborted();
-      if (mode === 'codex') {
+      if (mode === 'live') {
         const paths = sources.filter(f => f.content?.trim()).map(f=>f.path);
         signal.addEventListener('abort', stop, {once:true});
-        const response = await window.promptree!.runCodex(ctx.rootPath,mapRequest(paths,locale.value) + sourceContext(sources));
+        const response = await askProjectAI(provider,ctx.rootPath,mapRequest(paths,locale.value) + sourceContext(sources),modelRevision);
         signal.removeEventListener('abort',stop);
         result = parseProjectAnalysis(response,paths);
         if (result.nodes.reduce((n,x)=>n+x.children.length,0)>10) {
@@ -92,7 +95,8 @@ async function generateTree(mode: 'local' | 'ai' | 'codex') {
       } else result = buildLocalProjectTree(sources,locale.value);
       if (isElectron.value) {
         initializeSource(result.nodes);
-        project = {root:ctx.rootPath,mode,revisions:revisions(fresh),syncedAt:Date.now()};
+        project = {root:ctx.rootPath, mode:mode === 'local' ? 'local' : provider,
+          editor:mode === 'local' ? provider : undefined, modelRevision, revisions:revisions(fresh),syncedAt:Date.now()};
       }
     } else {
       if (!hasValidModelConfig()) {
@@ -241,12 +245,17 @@ function handleBrowserFolderChange(e: Event) {
             <section v-if="isElectron" class="rounded-xl p-4 border border-emerald-600/25 bg-emerald-500/5 space-y-2">
               <div class="flex items-center gap-3 justify-between">
                 <h3 class="text-[13px] font-semibold">{{ en ? 'Live feature tree' : '实时功能树' }}</h3>
-                <button data-testid="codex-map" :disabled="!!job || isScanning || !!readingFiles || !sourceCount" @click="generateTree('codex')"
+                <select v-model="settings.projectAssistant" data-testid="map-assistant" :disabled="!!job" :aria-label="en ? 'Project assistant' : '项目助手'" class="bg-[var(--bg-surface)] h-8 rounded-lg border border-[var(--border-hairline)] px-2 max-w-[42%] ml-auto">
+                  <option v-for="id in assistants" :key="id" :value="id">{{ assistantName(id) }}</option>
+                </select>
+                <button data-testid="live-map" :disabled="!!job || isScanning || !!readingFiles || !sourceCount" @click="generateTree('live')"
                   class="flex gap-2 items-center rounded-lg text-xs px-3 h-8 bg-emerald-700 text-white disabled:opacity-50">
-                  <Sparkles class="size-3.5"/>{{ en ? 'Map with Codex' : '用 Codex 生成功能树' }} · {{ sourceCount }}
+                  <Sparkles class="size-3.5"/>{{ en ? 'Build feature tree' : '生成功能树' }} · {{ sourceCount }}
                 </button>
               </div>
-              <p class="text-xs leading-relaxed text-[var(--text-secondary)]">{{ en ? 'Uses your signed-in Codex CLI. Sends excerpts of all detected source files, independent of the selection below. Changes trigger read-only updates and may use your quota. You can pause sync.' : '使用已登录的 Codex CLI，发送扫描到的全部源码文件节选，不受下方勾选限制。项目变化时自动只读分析，消耗 Codex 额度，可暂停。' }}</p>
+              <p class="text-xs leading-relaxed text-[var(--text-secondary)]">{{ en ? 'The selected assistant receives excerpts of all scanned source files, regardless of the checkboxes below. Automatic updates may use your quota. You can pause them.' : '所选助手将收到扫描到的全部源码文件节选，不受下方勾选限制。自动同步可能消耗额度，可暂停。' }}</p>
+              <p v-if="settings.projectAssistant === 'model' && hasValidModelConfig()" class="text-xs break-all">{{ assistantDestination('model') }}</p>
+              <p v-if="settings.projectAssistant === 'model' && !hasValidModelConfig()" class="text-xs text-amber-600">{{ en ? 'Configure a model in Settings first.' : '请先在设置中配置模型。' }}</p>
             </section>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">

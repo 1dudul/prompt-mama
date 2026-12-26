@@ -2,8 +2,10 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import {
   allNodes, applyFeaturePatch, buildLocalProjectTree, compareSources, editRequest,
   extractJsonObject, mergeLocalMap, protectedPath, refreshRequest, revisions, sourceContext,
-  type FeatureNode, type WorkspaceContext,
+  type ProjectAssistant, type FeatureNode, type WorkspaceContext,
 } from '@promptree/core';
+import { askProjectAI, assistantName, projectAssistant, stopProjectAI } from './projectAI';
+import { useSettings } from './useSettings';
 import { useWorkspace } from './useWorkspace';
 import { useSession } from './useSession';
 import { useI18n } from './useI18n';
@@ -26,7 +28,24 @@ export function useProject() {
   const connected = computed(() => !!window.promptree && !!project.value?.root && project.value.root === workspace.value?.rootPath);
   const bridge = window.promptree;
 
-  function stop() { bridge?.stopCodex(); }
+  const { settings, hasValidModelConfig } = useSettings();
+  const assistant = computed(() => projectAssistant(project.value));
+  const label = computed(() => assistantName(assistant.value));
+  const modelChanged = computed(() => assistant.value === 'model' && project.value?.modelRevision !== settings.modelRevision);
+  const stop = stopProjectAI;
+  function chooseAssistant(provider: ProjectAssistant) {
+    const link = project.value;
+    if (!link || job.value || proposal.value) return;
+    if (provider === 'model' && !hasValidModelConfig()) {
+      notify(en.value ? 'Configure a model in Settings first.' : '请先在设置中配置模型。');
+      return;
+    }
+    if (link.mode === 'local') link.editor = provider;
+    else link.mode = provider;
+    link.modelRevision = provider === 'model' ? settings.modelRevision : undefined;
+    settings.projectAssistant = provider;
+    issue.value = report.value = editing.value = '';
+  }
   function finish() {
     job.value = '';
     step.value = '';
@@ -61,7 +80,7 @@ export function useProject() {
         const sources = await readSourceFiles({...ctx,files:ctx.files.filter(f=>affected.has(f.path))},new AbortController().signal);
         if (!valid()) return;
         const prompt = refreshRequest(session.tree,delta,Object.keys(next),locale.value) + sourceContext(sources);
-        const response = await bridge.runCodex(link.root,prompt);
+        const response = await askProjectAI(link.mode,link.root,prompt,link.modelRevision);
         if (!valid()) return;
         applyFeaturePatch(session.tree,delta,Object.keys(next),response);
       }
@@ -100,12 +119,12 @@ export function useProject() {
       if (!valid()) return;
       const prompt = editRequest(session,node.id,request,locale.value);
       if (!sources.length) throw new Error(en.value ? 'No linked source files up to 80 KB.' : '没有可用的关联源码文件（单个文件上限 80 KB）。');
-      const response = await bridge.runCodex(link.root,
+      const response = await askProjectAI(projectAssistant(link),link.root,
         'Preview only. No tools, shell or file writes. Generate proposed code replacements from supplied source text only. Respond as JSON {"summary":"...","edits":[{"path":"exact relative path","before":"unique exact original substring","after":"replacement"}]}. Use small non-overlapping literal ranges including whitespace. If insufficient evidence return empty edits with reason. Do not claim verification. The following describes the requested change: ' +
-        prompt + sourceContext(sources,110000,true));
+        prompt + sourceContext(sources,110000,true),link.modelRevision);
       if (!valid()) return;
       const result = extractJsonObject(response);
-      if (!Array.isArray(result?.edits)) throw new Error('Invalid Codex response · 请重试');
+      if (!Array.isArray(result?.edits)) throw new Error('Invalid AI response · 请重试');
       const edits: Edit[] = result.edits.map(item => {
         if (!item || typeof item.before !== 'string' || !item.before.trim() || typeof item.after !== 'string' ||
           !sources.some(f => f.path === item.path)) throw new Error('Invalid edit target · 修改超出节点范围');
@@ -145,7 +164,7 @@ export function useProject() {
 
   function monitor() {
     if (!bridge) return;
-    const offStep = bridge.onCodexStep(s => { step.value = s; });
+    const offStep = bridge.onProjectCliStep(s => { step.value = s; });
     const off = bridge.onProjectChange(root => { if (project.value?.root === root) void refresh(); });
     const timer = setInterval(() => { if (!job.value) void refresh(); },45000);
     watch([activeSession, () => workspace.value?.rootPath, () => project.value?.paused], async ([session],prev) => {
@@ -162,5 +181,5 @@ export function useProject() {
     }, {immediate:true});
     onUnmounted(() => { off(); offStep(); clearInterval(timer); void bridge.watchProject(''); });
   }
-  return {project, connected, job, step, stop, finish, refresh, issue, editing, report, edit, proposal, apply, monitor};
+  return {project, assistant, label, modelChanged, chooseAssistant, connected, job, step, stop, finish, refresh, issue, editing, report, edit, proposal, apply, monitor};
 }

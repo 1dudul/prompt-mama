@@ -80,7 +80,7 @@ function updateDescription(node: FeatureNode, description: string) {
 
 export function applyFeaturePatch(tree: FeatureNode[], delta: Delta, paths: string[], output: string) {
   const patch = extractJsonObject(output);
-  if (!Array.isArray(patch?.updates) || !Array.isArray(patch.additions)) throw new Error('Invalid Codex feature patch');
+  if (!Array.isArray(patch?.updates) || !Array.isArray(patch.additions)) throw new Error('Invalid feature patch · AI 返回的功能变更格式无效');
   const allowed = new Set(paths);
   const evidence = (value: unknown) => Array.isArray(value)
     ? [...new Set(value.filter((p): p is string => typeof p === 'string' && allowed.has(p)))] : [];

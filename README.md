@@ -1,7 +1,7 @@
 <p align="center"><img src="./packages/desktop/build/icon.png" width="68" alt=""></p>
 <h1 align="center">promptree</h1>
 <p align="center">
-  <strong>从代码看懂项目，点击功能告诉 Codex 怎么改。代码变化后，功能树自动更新。</strong>
+  <strong>从代码看懂项目，点击功能告诉 AI 怎么改。代码变化后，功能树自动更新。</strong>
 </p>
 <p align="center">
   <a href="https://github.com/1dudul/promptree/releases/latest"><strong>下载桌面版</strong></a> ·
@@ -19,11 +19,19 @@
 
 ![promptree 分析自身项目的实际界面，选中会话备份与恢复后，侧栏展示实现文件和给 Codex 的修改框](./docs/images/live-project.png)
 
-1. 安装并登录 [Codex CLI](https://github.com/openai/codex)，确保终端能运行 `codex --version` 和 `codex login status`。在桌面端点 **从已有项目建树 → 选择目录 → 用 Codex 生成功能树**。无需在 promptree 另配模型。
-2. 用 **Ctrl / ⌘ + F** 搜索功能或文件，点击节点查看当前行为、关联源码与可能影响。在 **修改功能** 中输入要求，点 **交给 Codex**。默认先看差异，确认后写入。选择 **直接修改项目** 可跳过预览。
-3. 保持项目会话打开。在 IDE、Codex 或 promptree 修改源码后，顶部会显示同步状态。点变更数量可查看相关文件和节点。也可暂停或手动检查，重新打开会话时会核对上次记录。
+**多助手切换已在源码版提供。** 已发布的 v0.3.0 安装包使用 Codex。要体验以下功能，请按文末说明从源码启动。
 
-> **数据与范围**　Codex CLI 以只读方式生成分析和改动建议。建树会向 Codex 发送扫描到的源码节选，自动更新会发送变化及关联文件节选、功能摘要和路径，可能消耗额度。下方文件勾选仅用于普通模型归纳和项目上下文。仅选择允许共享的项目。完全离线可用 **本地建树** 查看目录、符号及引用。
+1. 在桌面端打开 **从已有项目建树 → 选择目录**，选一个助手，再点 **生成功能树**。
+2. 用 **Ctrl / ⌘ + F** 搜索功能或文件，点击节点，输入修改要求并发送。默认先看差异，也可选择 **直接修改项目**。
+3. 在功能树上方切换助手，继续使用原来的节点和记录。同步会检查 promptree 和外部编辑器写入的源码变化，点变更数量可查看文件与节点。
+
+| 你使用的工具 | 怎样接入 |
+| --- | --- |
+| [Codex CLI](https://github.com/openai/codex) 或 Claude Code | 安装并登录对应命令行工具，选 **Codex** 或 **Claude Code**。只需安装自己使用的工具。 |
+| DeepSeek、Gemini、Anthropic、OpenAI、OpenRouter、硅基流动、Ollama 或自定义兼容服务 | 在设置中配置模型和地址，选 **设置模型**。需支持 OpenAI Chat Completions 或 Anthropic Messages 的流式响应以及结构化 JSON 输出。 |
+| Cursor 或其他外部助手 | 在节点中输入要求，点 **复制任务**，将功能说明、关联路径和修改要求粘贴到常用工具中。也可以使用下方 MCP 工作流。 |
+
+> **数据与范围**　实时建树向选定的助手发送所有扫描到的源码节选，独立于下方文件勾选。自动更新会发送变化和关联文件的节选、路径和功能摘要，可能消耗额度。更换 API 地址或模型后需重新确认。仅选择允许共享的项目。**本地建树** 的扫描与同步可离线使用，主动发送节点修改时才会调用助手。
 >
 > 当前桌面扫描上限为 350 个文件、目录深度 10，每个文件最多读取前 80 KiB。promptree 只向节点关联的现有 UTF-8 源文件（≤ 80 KiB）写入能唯一匹配的替换，文件版本变化时拒绝覆盖。功能归纳可能遗漏或误判，未确认的删除会标记待核对或可能移除。请用 Git 检查差异并运行项目测试。
 
@@ -131,7 +139,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ~~~
 
-Windows 安装依赖后也可运行 `promptree.cmd`。开发时用 `pnpm dev:desktop` 或 `pnpm build:core && pnpm dev:web`。提交前运行 `pnpm build && pnpm test && pnpm typecheck`。分别在对应系统使用 `pnpm dist:win`、`pnpm dist:mac`、`pnpm dist:linux` 打包。
+Windows 安装依赖后也可运行 `promptree.cmd`。开发时用 `pnpm dev:desktop` 或 `pnpm build:core && pnpm dev:web`。桌面端多助手集成测试可在构建后运行 `node packages/desktop/scripts/assistants.mjs`，测试使用本机模拟服务。提交前运行 `pnpm build && pnpm test && pnpm typecheck`。分别在对应系统使用 `pnpm dist:win`、`pnpm dist:mac`、`pnpm dist:linux` 打包。
 
 - `packages/core` 提供图谱检查、任务调度、源码分析、提示词解析合成与导出。
 - `packages/web` 使用 Vue 3 和 TypeScript 实现画布、工作台、中英文界面和深浅色主题。

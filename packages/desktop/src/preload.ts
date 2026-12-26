@@ -6,17 +6,17 @@ const bridge = {
   watchProject: (root: string) => ipcRenderer.invoke('pm:project-watch', root),
   forgetProject: () => ipcRenderer.invoke('pm:project-forget'),
   applyEdits: (root: string, edits: unknown, revisions: unknown) => ipcRenderer.invoke('pm:apply-project-edits', root, edits, revisions),
-  runCodex: (root: string, prompt: string) => ipcRenderer.invoke('pm:codex', root, prompt),
-  stopCodex: () => ipcRenderer.send('pm:codex-stop'),
+  runProjectCli: (provider: string, root: string, prompt: string) => ipcRenderer.invoke('pm:project-cli', provider, root, prompt),
+  stopProjectCli: () => ipcRenderer.send('pm:project-cli-stop'),
   onProjectChange: (cb: (root: string) => void) => {
     const fn = (_: Electron.IpcRendererEvent, root: string) => cb(root);
     ipcRenderer.on('pm:project-change', fn);
     return () => ipcRenderer.removeListener('pm:project-change', fn);
   },
-  onCodexStep: (cb: (step: string) => void) => {
+  onProjectCliStep: (cb: (step: string) => void) => {
     const fn = (_: Electron.IpcRendererEvent, step: string) => cb(step);
-    ipcRenderer.on('pm:codex-step', fn);
-    return () => ipcRenderer.removeListener('pm:codex-step', fn);
+    ipcRenderer.on('pm:project-cli-step', fn);
+    return () => ipcRenderer.removeListener('pm:project-cli-step', fn);
   },
   pickWorkspace: () => ipcRenderer.invoke('pm:pick-workspace'),
   rescanWorkspace: (rootPath: string) =>

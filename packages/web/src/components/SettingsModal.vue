@@ -85,7 +85,33 @@ watch(
 
 const activePreset = computed(() => getProviderPreset(settings.model.providerId));
 
-function handleProviderChange(providerId: ProviderId) {
+function confirmEndpoint(next: string) {
+  const model = settings.model;
+  if (!model.apiKey || next === model.baseUrl) return true;
+  try {
+    if (new URL(next).origin === new URL(model.baseUrl).origin) return true;
+  } catch { /* An incomplete address cannot be trusted with the existing key. */ }
+  if (!window.confirm(locale.value === 'en'
+    ? 'Changing the API server will clear the current API key. Continue?'
+    : '更换 API 服务器会清空当前密钥。确认更换？')) return false;
+  model.apiKey = '';
+  showKey.value = false;
+  return true;
+}
+
+function handleEndpointChange(input: HTMLInputElement) {
+  const next = input.value.trim();
+  if (confirmEndpoint(next)) settings.model.baseUrl = next;
+  input.value = settings.model.baseUrl;
+  testResult.value = null;
+}
+
+function handleProviderChange(select: HTMLSelectElement) {
+  const providerId = select.value as ProviderId;
+  if (!confirmEndpoint(getProviderPreset(providerId).baseUrl)) {
+    select.value = settings.model.providerId;
+    return;
+  }
   applyProviderPreset(providerId);
   testResult.value = null;
 }
@@ -208,7 +234,7 @@ async function handleImportFile(e: Event) {
                   :value="settings.model.providerId"
                   class="w-full h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)]"
                   @change="
-                    handleProviderChange(($event.target as HTMLSelectElement).value as ProviderId)
+                    handleProviderChange($event.target as HTMLSelectElement)
                   "
                 >
                   <option v-for="p in PROVIDER_PRESETS" :key="p.id" :value="p.id">
@@ -236,7 +262,8 @@ async function handleImportFile(e: Event) {
                 {{ t('settings.baseUrl') }}
               </label>
               <input
-                v-model="settings.model.baseUrl"
+                :value="settings.model.baseUrl"
+                @change="handleEndpointChange($event.target as HTMLInputElement)"
                 type="text"
                 placeholder="https://api.deepseek.com/v1"
                 class="w-full h-8 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-xs text-[var(--text-primary)]"

@@ -2,7 +2,8 @@ import { app, ipcMain, type WebContents } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { planChanges, writeChanges, type Replacement } from './changes';
-import { runCodex } from './codex';
+import type { ProjectCli } from '@promptree/core';
+import { runProjectCli } from './projectCli';
 
 // Only a native directory selection can grant access. Imported sessions cannot choose a working directory.
 let selected = '';
@@ -58,21 +59,21 @@ export function registerProject() {
   });
   ipcMain.handle('pm:apply-project-edits', async (_,root: string, edits: Replacement[], revisions: Record<string,string>) => {
     checkProject(root);
-    if (running) throw new Error('Codex is busy');
+    if (running) throw new Error('Project assistant is busy');
     const files = await planChanges(root,edits,revisions);
     checkProject(root);
     writeChanges(files);
   });
-  ipcMain.handle('pm:codex', async (event, root: string, prompt: string) => {
+  ipcMain.handle('pm:project-cli', async (event, provider: ProjectCli, root: string, prompt: string) => {
     checkProject(root);
-    if (running) throw new Error('Codex is busy');
+    if (running) throw new Error('Project assistant is busy');
     running = new AbortController();
     try {
-      return await runCodex(root,prompt,running.signal, step => {
-        if (!event.sender.isDestroyed()) event.sender.send('pm:codex-step',step);
+      return await runProjectCli(provider,root,prompt,running.signal, step => {
+        if (!event.sender.isDestroyed()) event.sender.send('pm:project-cli-step',step);
       });
     } finally { running = undefined; }
   });
-  ipcMain.on('pm:codex-stop', () => running?.abort());
+  ipcMain.on('pm:project-cli-stop', () => running?.abort());
   app.on('window-all-closed', () => { stopWatching(); running?.abort(); });
 }

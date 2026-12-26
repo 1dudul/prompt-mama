@@ -1,5 +1,6 @@
 import type {
   HttpProxyRequest,
+  ProjectCli,
   McpSelfTestResult,
   McpServerInfo,
   McpSharedState,
@@ -13,10 +14,10 @@ export interface PromptreeDesktopBridge {
   watchProject(root: string): Promise<void>;
   forgetProject(): Promise<void>;
   applyEdits(root: string, edits: { path: string; before: string; after: string }[], revisions: Record<string,string>): Promise<void>;
-  runCodex(root: string, prompt: string): Promise<string>;
-  stopCodex(): void;
+  runProjectCli(provider: ProjectCli, root: string, prompt: string): Promise<string>;
+  stopProjectCli(): void;
   onProjectChange(cb: (root: string) => void): () => void;
-  onCodexStep(cb: (step: string) => void): () => void;
+  onProjectCliStep(cb: (step: string) => void): () => void;
   pickWorkspace: () => Promise<WorkspaceContext | null>;
   rescanWorkspace: (rootPath: string) => Promise<WorkspaceContext | null>;
   readWorkspaceFile: (rootPath: string, relativePath: string) => Promise<string | null>;

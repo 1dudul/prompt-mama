@@ -1,7 +1,7 @@
 <p align="center"><img src="./packages/desktop/build/icon.png" width="68" alt=""></p>
 <h1 align="center">promptree</h1>
 <p align="center">
-  <strong>Map your code by feature. Click a node to ask Codex for a change. The tree follows your edits.</strong>
+  <strong>Map your code by feature. Click a node to ask your AI assistant for a change. The tree follows your edits.</strong>
 </p>
 <p align="center">
   <a href="https://github.com/1dudul/promptree/releases/latest"><strong>Download desktop app</strong></a> ·
@@ -15,15 +15,23 @@
 
 ## Live feature tree
 
-1. Install [Codex CLI](https://github.com/openai/codex) and check `codex login status`. In the desktop app, choose **Map an existing project → Select Folder → Map with Codex**. No separate model setup is needed in promptree.
-2. Search by feature or filename with **Ctrl / ⌘ + F**. Click a node, describe your change and choose **Send to Codex**. Review the proposed replacements and apply them, or select **Edit directly** to skip review.
-3. Edit the code from promptree or another editor. The active project checks changed files and updates the same tree. Click the file count to see affected nodes. Pause and resume from the toolbar. Reopening the session checks for missed edits.
+**Assistant selection is available in the source build.** Released v0.3.0 installers use Codex. Follow the build instructions below to try these changes.
+
+1. Choose **Map an existing project → Select Folder**, select an assistant and click **Build feature tree**.
+2. Search by feature or file with **Ctrl / ⌘ + F**. Click a node and describe the change. Review the proposed replacements or select **Edit directly**.
+3. Switch assistants above the tree without rebuilding your project map. Open the change count to inspect affected nodes after edits from promptree or another app.
+
+| Tool | Setup |
+| --- | --- |
+| [Codex CLI](https://github.com/openai/codex) or Claude Code | Install and sign in to the CLI you want to use. Select **Codex** or **Claude Code**. |
+| DeepSeek, Gemini, Anthropic, OpenAI, OpenRouter, SiliconFlow, Ollama or a compatible provider | Configure the model in Settings and choose **API**. The model must support streaming Chat Completions or Anthropic Messages and produce structured JSON. |
+| Cursor and other editors | Describe your change and use **Copy task** to transfer the feature description, paths and request to another assistant. MCP is also available. |
 
 ![Desktop app showing its own source tree, linked files and Codex editor in Chinese](./docs/images/live-project.png)
 
 We tested on a copy of promptree. Codex changed the backup import tooltip, and the tree picked up a reading timer added outside the app. These changes were confined to the test copy.
 
-> **Scope and privacy**　Read-only Codex CLI analysis sends excerpts of detected sources, independently of the checkbox list. Refreshes can consume quota and send changed and related excerpts, paths and feature metadata. Only open projects you can share. **Map locally** builds an offline symbol and import tree.
+> **Scope and privacy**　The selected assistant receives excerpts of all detected sources, independently of the checkbox list. Changing API endpoints or models requires confirmation before automatic requests resume. Refreshes can consume quota and send changed and related excerpts, paths and feature metadata. Only open projects you can share. **Map locally** scans and refreshes offline. It only contacts the selected assistant when you send an edit request.
 >
 > Desktop scans cover up to 350 files, depth 10 and the first 80 KiB per file. promptree checks file revisions and exact matches before writing to existing linked UTF-8 sources up to 80 KiB. Inferred behavior can be incomplete. Inspect your Git diff and run your project tests.
 
@@ -133,7 +141,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ~~~
 
-Windows users can also run `promptree.cmd` after installing dependencies. For development use `pnpm dev:desktop` or `pnpm build:core && pnpm dev:web`. Verify with `pnpm build && pnpm test && pnpm typecheck`. The platform packaging scripts are `pnpm dist:win`, `pnpm dist:mac` and `pnpm dist:linux`.
+Windows users can also run `promptree.cmd` after installing dependencies. For development use `pnpm dev:desktop` or `pnpm build:core && pnpm dev:web`. After building, run `node packages/desktop/scripts/assistants.mjs` for the desktop integration test with a local mock server. Verify with `pnpm build && pnpm test && pnpm typecheck`. The platform packaging scripts are `pnpm dist:win`, `pnpm dist:mac` and `pnpm dist:linux`.
 
 The workspace includes `packages/core` for graph checks and prompt generation, `packages/web` for the Vue 3 interface, `packages/desktop` for Electron and project scanning, and `packages/mcp` for the local stdio server.
 

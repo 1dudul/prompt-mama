@@ -4,7 +4,17 @@ const { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync } = requi
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { planChanges, writeChanges } = require('../dist/changes');
+const { cliArgs } = require('../dist/projectCli');
 const { scanWorkspaceDirectory } = require('../dist/scanner');
+
+test('project CLIs accept only known providers and disable write tools',()=>{
+  const claude = cliArgs('claude'), codex = cliArgs('codex');
+  assert.ok(claude.includes('--strict-mcp-config'));
+  assert.deepEqual(claude.slice(claude.indexOf('--tools'),claude.indexOf('--tools')+2),['--tools','']);
+  assert.ok(claude.includes('--no-session-persistence'));
+  assert.equal(codex[codex.indexOf('--sandbox')+1],'read-only');
+  assert.throws(()=>cliArgs('other'),/Unknown project CLI/);
+});
 
 async function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'promptree-plan-')));
