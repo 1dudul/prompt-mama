@@ -1,11 +1,11 @@
 <p align="center"><img src="./packages/desktop/build/icon.png" width="64" alt=""></p>
 <h1 align="center">promptree</h1>
 <p align="center"><strong>把想法画成导图，连起相关需求，逐段打磨成可直接复制的提示词。</strong></p>
-<p align="center"><a href="README.en.md">English</a> · <a href="#本地运行">本地运行</a> · <a href="docs/examples/player-zh.json">音乐播放器示例</a></p>
+<p align="center"><a href="https://github.com/1dudul/promptree/releases/tag/v0.4.0">下载 v0.4.0</a> · <a href="README.en.md">English</a> · <a href="#本地运行">本地运行</a> · <a href="docs/examples/player-zh.json">音乐播放器示例</a></p>
 
 ![播放器导图中，切换曲目和拖动进度都会影响歌词显示](docs/images/mind-map.png)
 
-上图是 Windows 开发版连接 DeepSeek 的实际结果。输入“做一个音乐播放器，能管理播放列表，支持暂停、拖动进度条和同步歌词。切换曲目时歌词和进度一起更新。运行平台和音乐来源还没定。”，就能得到可以逐项修改的导图。已发布的 v0.3.0 安装包仍使用旧版界面。要使用新版，请从源码启动。
+上图是 Windows 版连接 DeepSeek 的实际结果。输入“做一个音乐播放器，能管理播放列表，支持暂停、拖动进度条和同步歌词。切换曲目时歌词和进度一起更新。运行平台和音乐来源还没定。”，就能得到可以逐项修改的导图。
 
 ## 从哪里开始
 

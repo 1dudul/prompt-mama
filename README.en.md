@@ -1,11 +1,11 @@
 <p align="center"><img src="./packages/desktop/build/icon.png" width="64" alt=""></p>
 <h1 align="center">promptree</h1>
 <p align="center"><strong>Build a prompt from an idea, an existing project or a draft. Improve one section at a time, then copy the result.</strong></p>
-<p align="center"><a href="README.md">简体中文</a> · <a href="docs/examples/player-en.json">Example project</a></p>
+<p align="center"><a href="https://github.com/1dudul/promptree/releases/tag/v0.4.0">Download v0.4.0</a> · <a href="README.md">简体中文</a> · <a href="docs/examples/player-en.json">Example project</a></p>
 
 ![Playback, playlist and lyrics nodes connected across a mind map](docs/images/mind-map.png)
 
-This screenshot shows a live DeepSeek response in the Windows development build. The v0.3.0 installers still use the previous interface. Build from source to try this version.
+This screenshot shows the Windows app using the DeepSeek API. See the release page for Windows, macOS and Linux downloads.
 
 ## Choose a starting point
 

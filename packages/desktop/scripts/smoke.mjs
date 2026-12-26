@@ -76,8 +76,18 @@ try {
   await test('total-tab').click();
   assert.match(await test('final').innerText(), /Second section/);
   await page.reload();
+  await test('map-layout').click();
+  await page.locator('[draggable=true]').filter({ hasText: 'Second section' }).click();
+  await test('map-pencil').click();
+  await test('map-edit').fill('Revised section');
+  await test('map-save').click();
+  await test('map-close').click();
   await test('preview').click();
-  assert.match(await test('final').innerText(), /Release smoke/);
+  const result = await test('final').innerText();
+  assert.match(result, /Release smoke/);
+  assert.match(result, /Revised section/);
+  assert.doesNotMatch(result, /Second section/);
+  console.log('PASS mind map, node editing and updated preview');
   if (electron) {
     const root = mkdtempSync(join(tmpdir(), 'promptree-watch-'));
     writeFileSync(join(root, 'player.ts'), 'export function play() {}');
