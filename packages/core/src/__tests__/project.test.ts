@@ -13,13 +13,11 @@ function fixture() {
   return {tree:nodes,parent,node,other};
 }
 
-test('feature patch retains identity, manual prompts, event history and unrelated modules', () => {
+test('feature patch retains identity, manual prompts, unrelated modules', () => {
   const {tree,parent,node,other} = fixture();
   const id = node.id;
   node.checked = false;
   node.prompt = 'My own instructions';
-  node.assignee = 'Ada';
-  node.history = [{at:1,actor:'Me',message:'memo'}];
   const old = structuredClone(other);
   const delta = compareSources({'theme.ts':'old'},{'theme.ts':'new','timer.ts':'new'});
   const response = JSON.stringify({updates:[
@@ -33,9 +31,6 @@ test('feature patch retains identity, manual prompts, event history and unrelate
   assert.deepEqual(other,old);
   assert.equal(node.id,id);
   assert.equal(node.sourceDescription,'Night mode');
-  assert.equal(node.status,undefined);
-  assert.equal(node.assignee,'Ada');
-  assert.equal(node.history[0].message,'memo');
   assert.equal(node.prompt,'My own instructions');
   assert.equal(node.checked,false);
   assert.deepEqual(node.files,['theme.ts','layout.ts']);

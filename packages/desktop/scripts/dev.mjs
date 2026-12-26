@@ -43,7 +43,6 @@ async function waitForServer(url, timeoutMs = 30000) {
 async function main() {
   console.log('[promptree] Building @promptree/core & desktop main process...');
   await runStep('pnpm', ['--filter', '@promptree/core', 'build'], rootDir);
-  await runStep('pnpm', ['--filter', '@promptree/mcp', 'build'], rootDir);
   await runStep('pnpm', ['--filter', '@promptree/desktop', 'build'], rootDir);
 
   console.log('[promptree] Starting Vite dev server...');

@@ -6,7 +6,7 @@ export * from './prompts.js';
 export * from './cost.js';
 export * from './diff.js';
 export * from './export.js';
-export * from './skills.js';
+export * from './optimizer.js';
 export * from './llm-client.js';
 export * from './reverse.js';
 export * from './project.js';

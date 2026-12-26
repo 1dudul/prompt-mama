@@ -35,9 +35,9 @@ import {
 
 const emit = defineEmits<{
   (e: 'generate-prompt'): void;
+  (e: 'optimize-original'): void;
   (e: 'inspect-node', nodeId: string): void;
   (e: 'need-api-key'): void;
-  (e: 'open-workbench'): void;
   (e: 'open-workspace'): void;
 }>();
 
@@ -48,7 +48,7 @@ const {
   treeCounts,
   isDecomposing, previewTree,
   expandingNodeId,
-  isComposing,
+
   canUndo,
   canRedo,
   liveThinking,
@@ -127,20 +127,41 @@ const { hasValidModelConfig } = useSettings();
 const { t, locale } = useI18n();
 
 function sourceBadge(id:string) {
-  const state = taskById.value.get(id)?.sourceState;
+  const state = nodeById.value.get(id)?.sourceState;
   return state && (locale.value === 'zh' ? {new:'新增', changed:'变更',missing:'可能移除',review:'待核对'} : {new:'New',changed:'Changed',missing:'Missing?',review:'Review'})[state];
 }
-const taskById = computed(() => new Map(allNodes(activeSession.value.tree).map(n => [n.id, n])));
-const acceptedCount = computed(() => [...taskById.value.values()].filter(n => n.checked && n.status === 'accepted').length);
-const taskLabels = computed(() => locale.value === 'zh'
-  ? { running: '执行中', blocked: '受阻', review: '待验收', accepted: '已验收', todo: '待办', excluded: '已排除', undecided: '待定' }
-  : { running: 'Running', blocked: 'Blocked', review: 'Review', accepted: 'Accepted', todo: 'To do', excluded: 'Excluded', undecided: 'Undecided' }
-);
-
-function taskBadge(id: string) {
-  const node = taskById.value.get(id);
-  if (node?.decision === 'undecided' || node?.decision === 'excluded') return taskLabels.value[node.decision];
-  return node?.status && node.status !== 'todo' ? taskLabels.value[node.status] : '';
+const nodeById = computed(() => new Map(allNodes(activeSession.value.tree).map(n => [n.id, n])));
+function score(id:string) {
+  const node = nodeById.value.get(id);
+  return node?.quality && node.quality.text === node.prompt ? node.quality.total : null;
+}
+const en = computed(()=>locale.value==='en');
+const rewriting = computed(()=>activeSession.value.scenario==='rewrite');
+function optimizeOriginal(){
+  if(!hasValidModelConfig()) return emit('need-api-key');
+  const s=activeSession.value;
+  const original=s.rawInput.trim();
+  if(!original) return;
+  s.language=locale.value;
+  s.title=original.slice(0,30);
+  addNode(null,en.value?'Original prompt':'原始提示词');
+  s.tree[0].prompt=original;
+  selectNode(s.tree[0].id);
+  emit('optimize-original');
+}
+function startManually(){
+  const s = activeSession.value;
+  const text = s.rawInput.trim();
+  if (!text) return;
+  s.title = text.slice(0,30);
+  s.language = locale.value;
+  const blocks = rewriting.value ? text.split(/\n\s*\n|\n(?=#{1,5} )/).filter(Boolean) : [text];
+  for (const block of blocks) {
+    addNode(null,block.trim().replace(/^#+\s*/, '').slice(0,28) || (en.value?'Section':'段落'));
+    s.tree.at(-1)!.prompt = block.trim();
+  }
+  selectNode(s.tree[0].id);
+  emit('inspect-node',s.tree[0].id);
 }
 
 const INSPIRATIONS = computed(() => [
@@ -475,11 +496,10 @@ function triggerDecompose() {
 
 function pickInspiration(text: string) {
   activeSession.value.rawInput = text;
-  triggerDecompose();
 }
 
 function handleHeroKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
     triggerDecompose();
   }
@@ -562,83 +582,35 @@ async function submitRefine() {
     <!-- EMPTY STATE: Clean centered hero prompt bar -->
     <div
       v-if="activeSession.tree.length === 0 && !isDecomposing"
-      class="h-full w-full flex flex-col items-center justify-center px-6"
+      class="h-full w-full flex flex-col items-center justify-center p-5 overflow-y-auto"
     >
-      <div class="w-full max-w-lg space-y-5">
-        <h1 class="text-center text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-          {{ t('canvas.heroTitle') }}
-        </h1>
-
-        <div
-          class="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[0_4px_24px_rgba(0,0,0,0.04)] p-2 flex items-center gap-2 focus-within:border-[var(--border-strong)] transition-colors"
-        >
-          <input
-            v-model="activeSession.rawInput"
-            type="text"
-            :placeholder="t('canvas.heroPlaceholder')"
-            class="min-w-0 flex-1 h-10 px-3 bg-transparent text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            @keydown="handleHeroKeydown"
-          />
-
-          <button
-            v-if="voiceSupported"
-            type="button"
-            class="h-9 w-9 rounded-xl flex items-center justify-center transition-colors shrink-0"
-            :class="
-              isListening
-                ? 'bg-rose-50 text-rose-600'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-            "
-            :title="t('canvas.voice')"
-            @click="toggleListening"
-          >
-            <MicOff v-if="isListening" class="w-4 h-4" />
-            <Mic v-else class="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            :disabled="!activeSession.rawInput.trim()"
-            class="h-10 px-4 rounded-xl bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 disabled:opacity-30 text-xs font-medium flex items-center gap-1.5 shrink-0 transition-opacity"
-            @click="triggerDecompose"
-          >
-            <span>{{ t('canvas.generateTree') }}</span>
-            <ArrowRight class="w-3.5 h-3.5" />
-          </button>
+      <div data-node-interactive="true" class="w-full max-w-[650px] space-y-5 my-auto">
+        <div class="text-center space-y-2">
+          <h1 class="text-2xl font-semibold tracking-tight">{{ en ? 'Build a prompt, one branch at a time' : '把想法整理成一棵提示词树' }}</h1>
+          <p class="text-sm text-[var(--text-secondary)]">{{ en ? 'Select the parts you need, review suggestions and copy the result.' : '勾选需要的内容，逐段优化与评分，复制完整提示词。' }}</p>
         </div>
-
-        <div v-if="!hasValidModelConfig()" class="flex items-center justify-center">
-          <button
-            type="button"
-            class="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11.5px] text-amber-800 hover:bg-amber-100 transition-colors"
-            @click="emit('need-api-key')"
-          >
-            {{ t('canvas.missingApiBanner') }}
-          </button>
+        <div class="flex justify-center flex-wrap gap-1 text-[13px]">
+          <button v-for="mode in (['idea','rewrite'] as const)" :key="mode" :data-testid="mode" :class="(activeSession.scenario ?? 'idea')===mode ? 'bg-[var(--text-primary)] text-[var(--bg-surface)]' : 'hover:bg-[var(--bg-subtle)]'" class="rounded-lg px-4 py-2" @click="activeSession.scenario=mode">{{ mode==='idea' ? (en?'New idea':'从想法开始') : (en?'Existing prompt':'优化已有提示词') }}</button>
+          <button class="rounded-lg px-4 py-2 hover:bg-[var(--bg-subtle)]" data-testid="project" @click="emit('open-workspace')">{{ en?'Existing project':'从已有项目生成' }}</button>
         </div>
-
-        <p v-if="errorMessage" class="text-center text-xs text-rose-600">
-          {{ errorMessage }}
-        </p>
-
-        <!-- Quick examples + user saved templates -->
-        <div class="flex items-center justify-center gap-2 flex-wrap">
-          <button
-            type="button"
-            class="px-3 py-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-            @click="emit('open-workspace')"
-          >
-            {{ locale === 'zh' ? '从已有项目建树' : 'Map an existing project' }}
-          </button>
-          <button
-            v-for="item in INSPIRATIONS"
-            :key="item.label"
-            type="button"
-            class="px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-            @click="pickInspiration(item.text)"
-          >
-            {{ item.label }}
-          </button>
+        <div class="bg-[var(--bg-surface)] rounded-2xl border border-[var(--border-strong)] p-3 shadow-sm focus-within:border-emerald-600">
+          <textarea data-testid="input" v-model="activeSession.rawInput" :aria-label="en?'Your prompt':'输入提示词'" :placeholder="rewriting ? (en?'Paste your original prompt, including examples and variables…':'粘贴完整提示词，保留原有段落、示例和变量…') : t('canvas.heroPlaceholder')" class="p-2 w-full bg-transparent text-[15px] resize-y outline-none leading-7" :rows="rewriting?7:4" @keydown="handleHeroKeydown"/>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button v-if="voiceSupported" @click="toggleListening" :title="t('canvas.voice')" class="p-2"><MicOff v-if="isListening" class="size-4 text-rose-600"/><Mic v-else class="size-4"/></button>
+            <button v-if="!hasValidModelConfig()" class="text-amber-700 dark:text-amber-300" @click="emit('need-api-key')">{{ en?'Set up API':'配置模型 API' }}</button>
+            <button data-testid="manual" class="ml-auto p-2 disabled:opacity-40" :disabled="!activeSession.rawInput.trim()" @click="startManually">{{ rewriting ? (en?'Split locally':'本地分段') : (en?'Start manually':'手动建树') }}</button>
+            <button v-if="rewriting" data-testid="quick" class="p-2 text-emerald-700 dark:text-emerald-400 disabled:opacity-40" :disabled="!activeSession.rawInput.trim()" @click="optimizeOriginal">{{en?'Optimize directly':'直接优化全文'}}</button>
+            <button data-testid="decompose" :disabled="!activeSession.rawInput.trim()" class="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50" @click="triggerDecompose">
+              {{ rewriting ? (en?'Analyze prompt':'拆解提示词') : (en?'Build tree':'生成需求树') }}<ArrowRight class="size-4"/>
+            </button>
+          </div>
+        </div>
+        <p v-if="errorMessage" role="alert" class="text-center text-xs text-rose-600">{{ errorMessage }}</p>
+        <div class="flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+          <template v-if="!rewriting">
+            <span>{{ en?'Try an example':'试试这些想法' }}</span>
+            <button v-for="item in INSPIRATIONS" :key="item.label" class="underline underline-offset-4 decoration-[var(--border-strong)] hover:text-emerald-600" @click="pickInspiration(item.text)">{{ item.label }}</button>
+          </template>
           <button
             v-for="tpl in savedTemplates.slice(0, 3)"
             :key="tpl.id"
@@ -679,13 +651,12 @@ async function submitRefine() {
     <!-- INTERACTIVE VISUAL TREE DIAGRAM CANVAS -->
     <template v-else>
       <ProjectBar v-if="activeSession.project" @focus="id => { showMatch(id); emit('inspect-node',id); }" @open="emit('open-workspace')" />
-      <div v-else
+      <div v-else-if="activeSession.scenario!=='project'"
         data-node-interactive="true"
         class="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-[0_2px_12px_rgba(0,0,0,0.04)] max-w-[520px] w-[calc(100%-24px)]"
       >
-        <input
+        <textarea rows="1" @wheel.stop
           v-model="activeSession.rawInput"
-          type="text"
           class="flex-1 h-7 px-2 bg-transparent text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
           @keydown="handleHeroKeydown"
         />
@@ -932,11 +903,10 @@ async function submitRefine() {
             @dragleave="onNodeDragLeave(node)"
             @drop="onNodeDrop($event, node)"
           >
-            <button type="button" class="min-w-0 text-left" @click.stop="emit('open-workbench')">
+            <button type="button" class="min-w-0 text-left" @click.stop="emit('generate-prompt')">
               <span class="block text-[13.5px] font-semibold truncate">{{ node.label }}</span>
               <span class="block text-[10px] tabular-nums truncate">
-                <template v-if="activeSession.project">{{ taskById.size }} {{ locale === 'zh' ? '个节点' : 'nodes' }}</template>
-                <template v-else>{{ taskLabels.accepted }} {{ acceptedCount }}/{{ treeCounts.checked }}</template>
+                {{ treeCounts.checked }}/{{ treeCounts.total }} {{ en?'selected':'已勾选' }}
               </span>
             </button>
             <button
@@ -1007,7 +977,7 @@ async function submitRefine() {
               />
               <template v-else>
                 <div class="flex items-center gap-1.5 min-w-0">
-                  <LockKeyhole v-if="taskById.get(node.id)?.decision === 'locked'" class="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
+                  <LockKeyhole v-if="nodeById.get(node.id)?.decision === 'locked'" class="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
                   <span
                     v-else-if="node.depth === 1"
                     class="w-1.5 h-1.5 rounded-full shrink-0"
@@ -1020,14 +990,9 @@ async function submitRefine() {
                     {{ node.label }}
                   </span>
                   <span
-                    v-if="taskById.get(node.id)?.sourceState" class="text-[10px] shrink-0 font-medium text-emerald-600 dark:text-emerald-400"
+                    v-if="nodeById.get(node.id)?.sourceState" class="text-[10px] shrink-0 font-medium text-emerald-600 dark:text-emerald-400"
                   >{{ sourceBadge(node.id) }}</span>
-                  <span
-                    v-else-if="taskBadge(node.id)"
-                    class="shrink-0 text-[10px] font-medium"
-                    :class="taskById.get(node.id)?.status === 'blocked' || taskById.get(node.id)?.status === 'review'
-                      ? 'text-amber-800 dark:text-amber-300' : 'text-[var(--text-secondary)]'"
-                  >{{ taskBadge(node.id) }}</span>
+                  <span v-if="score(node.id)!==null" class="text-[11px] font-medium tabular-nums text-emerald-600 shrink-0">{{ score(node.id) }}/100</span>
                 </div>
                 <div
                   class="text-[10.5px] text-[var(--text-muted)] truncate leading-tight mt-0.5"
@@ -1063,11 +1028,10 @@ async function submitRefine() {
                 <button
                   type="button"
                   class="h-5 px-1.5 rounded text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] flex items-center gap-0.5 whitespace-nowrap"
-                  :title="locale === 'zh' ? '任务工作台' : 'Task workbench'"
-                  @click="selectNode(node.id); emit('open-workbench')"
+                  :title="en?'Edit prompt':'编辑提示词'" @click="selectNode(node.id); emit('inspect-node',node.id)"
                 >
                   <ListChecks class="w-3 h-3" />
-                  {{ locale === 'zh' ? '任务' : 'Task' }}
+                  {{ en?'Prompt':'提示词' }}
                 </button>
                 <button
                   type="button"
@@ -1148,7 +1112,7 @@ async function submitRefine() {
       >
         <!-- Left: Zoom, Undo/Redo, Search, Expand/Collapse & Relations -->
         <div
-          class="pointer-events-auto flex items-center gap-0.5 p-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-sm text-xs text-[var(--text-secondary)] shrink-0"
+          class="pointer-events-auto max-w-full overflow-x-auto flex items-center gap-0.5 p-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-sm text-xs text-[var(--text-secondary)] shrink-0"
         >
           <button
             type="button"
@@ -1245,7 +1209,7 @@ async function submitRefine() {
         <button v-if="activeSession.project" class="pointer-events-auto hidden lg:flex gap-2 items-center text-xs bg-[var(--bg-surface)] rounded-xl border border-[var(--border-hairline)] px-3 h-9" @click="openNodeSearch">
           <Search class="size-3.5"/>{{ locale === 'zh' ? '搜索功能或文件' : 'Find feature or file' }}
         </button>
-        <div v-else
+        <div v-else-if="activeSession.scenario!=='project'"
           class="pointer-events-auto hidden md:flex items-center gap-1.5 pl-3 pr-1.5 h-9 flex-1 min-w-[240px] max-w-[360px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-sm focus-within:border-[var(--border-strong)]"
         >
           <input
@@ -1269,13 +1233,12 @@ async function submitRefine() {
         <div class="pointer-events-auto flex items-center gap-2 shrink-0 ml-auto">
           <button
             type="button"
-            :disabled="treeCounts.checked === 0 || isComposing"
+            data-testid="preview" :disabled="treeCounts.checked === 0"
             class="h-9 px-4 rounded-xl bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 disabled:opacity-35 shadow-[0_4px_16px_rgba(0,0,0,0.14)] text-xs font-medium flex items-center gap-2 transition-opacity whitespace-nowrap"
             @click="emit('generate-prompt')"
           >
-            <Loader2 v-if="isComposing" class="w-3.5 h-3.5 animate-spin" />
-            <Sparkles v-else class="w-3.5 h-3.5 text-emerald-400" />
-            <span>{{ isComposing ? t('canvas.generatingPrompt') : t('canvas.generatePrompt') }}</span>
+            <Sparkles class="w-3.5 h-3.5 text-emerald-400" />
+            <span>{{ en?'Preview':'预览成稿' }}</span>
             <span class="px-1.5 py-0.5 rounded-md bg-white/15 text-[10.5px] tabular-nums">
               {{ t('canvas.checkedCount', { count: treeCounts.checked }) }}
             </span>

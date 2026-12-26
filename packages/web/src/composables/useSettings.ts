@@ -5,7 +5,7 @@ import {
   type DecomposeLimits,
   type ModelConfig,
   type ProviderId,
-  type ProjectAssistant,
+
 } from '@promptree/core';
 
 const STORAGE_KEY = 'promptree_settings_v7';
@@ -16,7 +16,6 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   locale: AppLocale;
   model: ModelConfig;
-  projectAssistant: ProjectAssistant;
   modelRevision: string;
   decomposeLimits: DecomposeLimits;
   autoAssembleAfterDecompose: boolean;
@@ -49,7 +48,6 @@ function loadSettings(): AppSettings {
     theme: 'light',
     locale: detectInitialLocale(),
     model: defaultModel,
-    projectAssistant: 'codex',
     modelRevision: 'initial',
     decomposeLimits: createDefaultLimits(),
     autoAssembleAfterDecompose: false,
@@ -59,6 +57,7 @@ function loadSettings(): AppSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    Reflect.deleteProperty(parsed,'projectAssistant');
     const mergedModel = { ...defaults.model, ...(parsed.model ?? {}) };
     if (!mergedModel.maxTokens || mergedModel.maxTokens <= 6144) {
       mergedModel.maxTokens = 16384;
@@ -68,7 +67,6 @@ function loadSettings(): AppSettings {
       ...parsed,
       locale: parsed.locale === 'en' || parsed.locale === 'zh' ? parsed.locale : defaults.locale,
       model: mergedModel,
-      projectAssistant: parsed.projectAssistant === 'claude' || parsed.projectAssistant === 'model' ? parsed.projectAssistant : 'codex',
       decomposeLimits: {
         ...defaults.decomposeLimits,
         ...(parsed.decomposeLimits ?? {}),

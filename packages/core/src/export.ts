@@ -55,7 +55,7 @@ const adapterRegistry = new Map<string, ExportAdapter>();
 
 /**
  * Register a custom export adapter (or override an existing one).
- * Enables zero-friction extensibility for new IDE / Agent rule formats.
+ * Enables zero-friction extensibility for additional prompt formats.
  */
 export function registerExportAdapter(adapter: ExportAdapter): void {
   adapterRegistry.set(adapter.id, adapter);
@@ -74,64 +74,6 @@ registerExportAdapter({
     filename: `${sanitizeFileBase(p.title)}.md`,
     mime: 'text/markdown;charset=utf-8',
     content: `${p.finalPrompt.trim()}\n`,
-  }),
-});
-
-registerExportAdapter({
-  id: 'cursor-mdc',
-  label: 'Cursor Rules (.mdc)',
-  description: '带 Frontmatter 的 Cursor 规则文件',
-  render: (p) => {
-    const desc = (p.rawInput || p.title || 'Project spec')
-      .replace(/\s+/g, ' ')
-      .replace(/"/g, '\\"')
-      .slice(0, 120);
-    return {
-      filename: `${sanitizeFileBase(p.title)}.mdc`,
-      mime: 'text/markdown;charset=utf-8',
-      content: `---
-description: "${desc}"
-globs:
-alwaysApply: false
----
-
-${p.finalPrompt.trim()}
-`,
-    };
-  },
-});
-
-registerExportAdapter({
-  id: 'claude-md',
-  label: 'CLAUDE.md 规范',
-  description: 'Claude Code 项目指令文件',
-  render: (p) => ({
-    filename: 'CLAUDE.md',
-    mime: 'text/markdown;charset=utf-8',
-    content: `# CLAUDE.md — ${p.title || 'Task Specification'}
-
-> Source Requirement: ${p.rawInput.trim() || p.title}
-
-${p.finalPrompt.trim()}
-`,
-  }),
-});
-
-registerExportAdapter({
-  id: 'codex-agents-md',
-  label: 'AGENTS.md (Codex)',
-  description: 'Codex / 多 Agent 工程约定文档',
-  render: (p) => ({
-    filename: 'AGENTS.md',
-    mime: 'text/markdown;charset=utf-8',
-    content: `# AGENTS.md — ${p.title || 'Engineering Plan'}
-
-## Objective
-${p.rawInput.trim() || p.title}
-
-## Specification
-${p.finalPrompt.trim()}
-`,
   }),
 });
 

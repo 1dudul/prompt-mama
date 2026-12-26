@@ -16,10 +16,6 @@ files:
 extraResources:
   - from: ../web/dist
     to: web
-  - from: ../mcp/dist/promptree-mcp.mjs
-    to: mcp/promptree-mcp.mjs
-  - from: ../../skills
-    to: skills
 
 win:
   icon: build/icon.png

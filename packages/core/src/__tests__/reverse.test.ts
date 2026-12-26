@@ -50,7 +50,7 @@ test('AI map rejects fabricated references and task state, preserves grounded fe
   const editor = nodes[0].children[0];
   assert.deepEqual(editor.files, ['edit.ts']);
   assert.deepEqual(editor.criteria, ['Saves']);
-  assert.equal(editor.status, undefined);
+  assert.ok(!('status' in editor));
   assert.notEqual(editor.id, 'fake');
   assert.equal(relations.length, 1);
   assert.equal(relations[0].fromId, editor.id);

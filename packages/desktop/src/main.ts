@@ -1,16 +1,8 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { registerProject, selectProject } from './project';
+import { registerProject, selectProject, checkProject } from './project';
 import { readSafeWorkspaceFile, scanWorkspaceDirectory } from './scanner';
-import { loadLocalSkills, saveCustomSkill } from './skills';
-import {
-  getMcpServerInfo,
-  runMcpSelfTest,
-  startMcpStateWatcher,
-  writeMcpSharedState,
-} from './mcpBridge';
-import type { McpSharedState } from '@promptree/core';
 
 // Keep existing Electron profiles intact when upgrading.
 function migrateProfile() {
@@ -142,6 +134,7 @@ function registerIpcHandlers() {
   ipcMain.handle('pm:rescan-workspace', async (_event, rootPath: string) => {
     if (!rootPath || typeof rootPath !== 'string') return null;
     try {
+      checkProject(rootPath);
       return await scanWorkspaceDirectory(rootPath);
     } catch {
       return null;
@@ -151,37 +144,13 @@ function registerIpcHandlers() {
   ipcMain.handle(
     'pm:read-workspace-file',
     async (_event, rootPath: string, relativePath: string) => {
+      checkProject(rootPath);
       return readSafeWorkspaceFile(rootPath, relativePath);
     }
   );
 
   ipcMain.handle('pm:copy-text', async (_event, text: string) => {
     clipboard.writeText(text ?? '');
-  });
-
-  ipcMain.handle('pm:load-local-skills', async () => {
-    return loadLocalSkills();
-  });
-
-  ipcMain.handle(
-    'pm:save-custom-skill',
-    async (_event, input: { name: string; description: string; content: string }) => {
-      return saveCustomSkill(input);
-    }
-  );
-
-  ipcMain.handle('pm:sync-mcp-state', async (event, state: McpSharedState) => {
-    const stale = writeMcpSharedState(state);
-    if (stale) event.sender.send('pm:mcp-external-state', stale);
-    return !stale;
-  });
-
-  ipcMain.handle('pm:get-mcp-info', async () => {
-    return getMcpServerInfo();
-  });
-
-  ipcMain.handle('pm:test-mcp-server', async () => {
-    return runMcpSelfTest();
   });
 
   ipcMain.handle('pm:http-request', async (_event, req: HttpProxyRequest) => {
@@ -284,18 +253,6 @@ app.whenReady().then(() => {
   registerIpcHandlers();
   registerProject();
   createMainWindow();
-
-  const stopWatcher = startMcpStateWatcher((externalState) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('pm:mcp-external-state', externalState);
-      }
-    }
-  });
-
-  app.on('will-quit', () => {
-    stopWatcher();
-  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

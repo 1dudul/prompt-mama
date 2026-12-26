@@ -47,23 +47,15 @@ export interface ChatMessage {
 }
 
 export type Decision = 'auto' | 'locked' | 'excluded' | 'undecided';
-export type TaskStatus = 'todo' | 'running' | 'blocked' | 'review' | 'accepted';
-export interface TaskEvent {
-  at: number;
-  actor: string;
-  message: string;
-  status?: TaskStatus;
-  files?: string[];
-}
 export interface FeatureNode {
   sourceState?: 'new' | 'changed' | 'missing' | 'review';
   sourceDescription?: string;
   decision?: Decision;
-  status?: TaskStatus;
-  assignee?: string;
+  quality?: import('./optimizer.js').Review;
+  changeRequest?: string;
   criteria?: string[];
   files?: string[];
-  history?: TaskEvent[];
+
   originalPrompt?: string;
   id: string;
   label: string;
@@ -105,27 +97,6 @@ export interface PromptVersion {
   source: 'composed' | 'refined' | 'manual';
 }
 
-export interface ExecutionRun {
-  id: string;
-  createdAt: number;
-  model: string;
-  promptUsed: string;
-  output: string;
-  status: 'streaming' | 'done' | 'error';
-  error?: string;
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number;
-}
-
-export interface CompareRun {
-  id: string;
-  createdAt: number;
-  model: string;
-  rawRun: ExecutionRun;
-  optimizedRun: ExecutionRun;
-}
-
 export interface WorkspaceFileSummary {
   revision?: string;
   path: string;
@@ -161,15 +132,11 @@ export interface PromptTemplate {
   exampleInput: string;
 }
 
-export type ProjectCli = 'codex' | 'claude';
-export type ProjectAssistant = ProjectCli | 'model';
-
 export interface ProjectLink {
   root: string;
-  mode: 'local' | ProjectAssistant;
-  // Offline maps still support explicit editing, but never use an AI for background sync.
-  editor?: ProjectAssistant;
+  mode: 'local' | 'model';
   modelRevision?: string;
+  stack?: string[];
   revisions: Record<string, string>;
   syncedAt: number;
   paused?: boolean;
@@ -191,18 +158,16 @@ export interface SessionRecord {
   versions: PromptVersion[];
   activeVersionId: string;
   finalPrompt: string;
-  executionRuns: ExecutionRun[];
-  compareRuns: CompareRun[];
+  scenario?: 'idea' | 'rewrite' | 'project';
+  quality?: import('./optimizer.js').Review;
+  language?: 'en' | 'zh';
   cheapInputTokens: number;
   cheapOutputTokens: number;
-  includeWorkspaceContext: boolean;
+
 }
 
 export type BuiltInExportFormat =
   | 'markdown'
-  | 'cursor-mdc'
-  | 'claude-md'
-  | 'codex-agents-md'
   | 'json';
 
 export type ExportFormat = BuiltInExportFormat | (string & {});
@@ -229,6 +194,7 @@ export interface ExportAdapter {
 }
 
 export interface SavedTemplate {
+  scenario?: SessionRecord['scenario'];
   id: string;
   name: string;
   createdAt: number;
@@ -238,58 +204,12 @@ export interface SavedTemplate {
   finalPrompt: string;
 }
 
-/**
- * Shared state snapshot written atomically to ~/.promptree/state.json
- * so the local MCP server and external AI coding agents (Cursor, Claude Code, Codex)
- * can read & update the live prompt tree in real time.
- */
-export interface McpSharedState {
-  schema: 'promptree-mcp-state/v1';
-  updatedAt: number;
-  updatedBy: 'desktop' | 'mcp';
-  activeSessionId: string;
-  variableValues: Record<string, string>;
-  workspace: {
-    rootPath: string;
-    name: string;
-    detectedStack: string[];
-  } | null;
-  sessions: SessionRecord[];
-  templates: SavedTemplate[];
-}
-
-export interface McpServerInfo {
-  stateFilePath: string;
-  cliScriptPath: string;
-  nodeExecutable: string;
-  stateExists: boolean;
-  cliExists: boolean;
-  tools: Array<{ name: string; description: string }>;
-}
-
-export interface McpSelfTestResult {
-  ok: boolean;
-  latencyMs: number;
-  toolCount: number;
-  activeTitle?: string;
-  message: string;
-}
-
 export interface DecomposeLimits {
   enabled: boolean;
   maxTopModules: number | null;
   maxChildrenPerNode: number | null;
   promptStyle: 'unlimited' | 'concise' | 'detailed';
   customRules: string;
-}
-
-export interface SkillDefinition {
-  id: string;
-  name: string;
-  description: string;
-  content: string;
-  source: 'builtin' | 'local';
-  filePath?: string;
 }
 
 export interface HttpProxyRequest {

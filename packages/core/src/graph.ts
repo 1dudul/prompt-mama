@@ -17,11 +17,6 @@ export function protectedPath(tree: FeatureNode[], id: string): boolean {
   return nodePath(tree, id).some(n => (n.decision ?? 'auto') !== 'auto');
 }
 
-export function recordEvent(node: FeatureNode, actor: string, message: string) {
-  node.history = [...(node.history ?? []).slice(-49), {
-    at: Date.now(), actor, message, status: node.status ?? 'todo', files: node.files?.slice(),
-  }];
-}
 
 /** A protected branch is never implicitly changed by bulk selection. */
 export function setChecked(tree: FeatureNode[], id: string, checked: boolean): boolean {
@@ -45,7 +40,6 @@ export interface TreeIssue {
   relation: NodeRelation;
 }
 
-// A node cannot be accepted before its selected children or prerequisites.
 function prerequisites(tree: FeatureNode[], relations: NodeRelation[]) {
   const edges = new Map(allNodes(tree).map(n => [n.id, n.children.filter(c => c.checked).map(c => c.id)]));
   for (const r of relations) if (r.type === 'depends') edges.get(r.fromId)?.push(r.toId);
@@ -89,45 +83,11 @@ export function impactOf(tree: FeatureNode[], relations: NodeRelation[], id: str
   return nodes.filter(n => n.id !== id && affected.has(n.id));
 }
 
-export function readyTasks(tree: FeatureNode[], relations: NodeRelation[]): FeatureNode[] {
-  const nodes = allNodes(tree);
-  const index = new Map(nodes.map(n => [n.id, n]));
-  const invalid = new Set<string>();
-  for (const issue of validateTree(tree, relations)) {
-    invalid.add(issue.from.id);
-    if (issue.type === 'conflict') invalid.add(issue.to.id);
-  }
-  const edges = prerequisites(tree, relations);
-  // A stale accepted flag on an intermediate dependency must not unblock consumers.
-  const verified = new Set<string>();
-  function complete(id: string, ancestors = new Set<string>()): boolean {
-    if (verified.has(id)) return true;
-    const n = index.get(id);
-    if (!n?.checked || n.status !== 'accepted' || invalid.has(id) || ancestors.has(id)) return false;
-    ancestors.add(id);
-    const result = edges.get(id)?.every(next => complete(next, ancestors)) ?? true;
-    if (result) verified.add(id);
-    ancestors.delete(id);
-    return result;
-  }
-  const busyFiles = new Set(nodes.filter(n => n.status === 'running').flatMap(n => n.files ?? []));
-  function eligible(n: FeatureNode): boolean {
-    if (!n.checked || invalid.has(n.id) || ['excluded','undecided'].includes(n.decision ?? '')) return false;
-    for (const r of relations) {
-      if (r.type === 'depends' && r.fromId === n.id && !complete(r.toId)) return false;
-    }
-    return true;
-  }
-  return nodes.filter(n => (n.status ?? 'todo') === 'todo' &&
-    !n.files?.some(f => busyFiles.has(f)) && nodePath(tree, n.id).every(eligible) &&
-    edges.get(n.id)?.every(id => complete(id)));
-}
-
 /** Reconcile a complete model response without trusting the model to echo decisions or progress. */
 export function reconcileTree(tree: FeatureNode[], relations: NodeRelation[], result: TreeDecomposeResult): TreeDecomposeResult {
   const old = allNodes(tree);
   const reserved = new Set<string>();
-  const guarded = (n: FeatureNode) => (n.decision ?? 'auto') !== 'auto' || ['running','blocked','review'].includes(n.status ?? '');
+  const guarded = (n: FeatureNode) => (n.decision ?? 'auto') !== 'auto';
   for (const n of old.filter(guarded)) for (const c of allNodes([n])) reserved.add(c.id);
   const key = (s: string) => s.trim().toLowerCase();
   const protectedNames = new Set(old.filter(n => reserved.has(n.id)).map(n => key(n.label)));
@@ -154,8 +114,6 @@ export function reconcileTree(tree: FeatureNode[], relations: NodeRelation[], re
         checked: n.checked || children.some(c => c.checked)};
       if (prev && (prev.prompt !== n.prompt || prev.label !== n.label)) {
         node.originalPrompt ??= prev.prompt;
-        if (node.status === 'accepted') node.status = 'todo';
-        recordEvent(node, 'AI', prev.prompt + ' → ' + n.prompt);
       }
       out.push(node);
     }

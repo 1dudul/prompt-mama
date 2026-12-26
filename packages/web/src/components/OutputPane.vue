@@ -2,679 +2,620 @@
 import { computed, ref, watch } from 'vue';
 import {
   ArrowUp,
-  BookmarkPlus,
-  Check,
-  ChevronDown,
-  ChevronRight,
+  ArrowDown,
   Copy,
-  Download,
-  FolderSymlink,
-  GitBranchPlus,
-  Link2,
-  Loader2,
-  RefreshCw,
   Sparkles,
   X,
+  Gauge,
+  Check,
+  Loader2,
+  Layers,
+  Download,
+  Bookmark,
 } from 'lucide-vue-next';
 import {
-  computeLineDiff, protectedPath,
-  findNodePath,
-  getRelationLabel,
-  listExportAdapters,
-  type ExportFormat,
+  allNodes,
+  computeLineDiff,
+  nodePath,
+  protectedPath,
+  rubric,
+  validateTree,
+  type Strategy,
 } from '@promptree/core';
-import FeatureEditor from './FeatureEditor.vue';
-import { useSession } from '@/composables/useSession';
-import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
-import { renderSafeMarkdown } from '@/utils/markdown';
-
-const props = defineProps<{
-  preferredTab?: 'node' | 'total';
-}>();
-
-defineEmits<{
-  (e: 'close'): void;
-}>();
-
-const {
-  activeSession,
-  selectedNodeInfo,
-  variableValues,
-  detectedVariables,
-  currentPrompt, resolvedFinalPrompt,
-  treeCounts,
-  expandingNodeId,
-  enrichingNodeId,
-  isComposing,
-  finalPromptTokens,
-  selectNode,
-  toggleNodeCheck,
-  updateNodePrompt,
-  deleteRelation,
-  expandNodeWithAi,
-  enrichNodePromptWithAi,
-  copyNodePrompt,
-  switchVersion,
-  instantAssemblePrompt,
-  composePrompt,
-  exportFormattedPrompt,
-  saveCurrentAsTemplate,
-  copyFinalPrompt,
-} = useSession();
-
+import { useSession } from '@/composables/useSession';
+import { useOptimizer } from '@/composables/useOptimizer';
+import { useWorkspace } from '@/composables/useWorkspace';
+const props = defineProps<{ preferredTab: 'node' | 'total' }>();
+const emit = defineEmits<{ close: []; 'need-api': []; tab: [value: 'node' | 'total'] }>();
+const { locale } = useI18n();
+const en = computed(() => locale.value === 'en');
 const { workspace } = useWorkspace();
-const { t, locale } = useI18n();
-
-const activeTab = ref<'node' | 'total'>(props.preferredTab ?? 'node');
-const totalSubMode = ref<'preview' | 'edit' | 'diff'>('preview');
-const diffBaseId = ref<string>('__prev__');
-const exportMenuOpen = ref(false);
-const exportAdapters = computed(() => listExportAdapters());
-const nodeRefineInput = ref('');
-const justCopied = ref(false);
-const justCopiedNode = ref(false);
-
-function handleExport(format: ExportFormat) {
-  exportMenuOpen.value = false;
-  exportFormattedPrompt(format);
-}
-
-const diffBaseText = computed(() => {
-  const s = activeSession.value;
-  if (diffBaseId.value === '__raw__') return s.rawInput;
-  if (diffBaseId.value === '__prev__') {
-    const idx = s.versions.findIndex((v) => v.id === s.activeVersionId);
-    if (idx > 0) return s.versions[idx - 1].content;
-    return s.rawInput;
-  }
-  return s.versions.find((v) => v.id === diffBaseId.value)?.content ?? s.rawInput;
-});
-
-const diffResult = computed(() =>
-  computeLineDiff(diffBaseText.value, currentPrompt.value)
+const {
+  activeSession: s,
+  selectedNodeInfo: info,
+  currentPrompt,
+  resolvedFinalPrompt,
+  finalPromptTokens,
+  detectedVariables,
+  variableValues,
+  updateNodePrompt,
+  pushUndoSnapshot,
+  saveVersion,
+  switchVersion,
+  copyFinalPrompt,
+  copyNodePrompt,
+  saveCurrentAsTemplate,
+  exportFormattedPrompt,
+  setAllChecked,
+  selectNode,
+  treeCounts,
+} = useSession();
+const {
+  strategy,
+  instruction,
+  eligible,
+  proposals,
+  progress,
+  failure,
+  disabled,
+  run,
+  cancel,
+  accept,
+  dismiss,
+} = useOptimizer(() => emit('need-api'));
+const node = computed(() => (props.preferredTab === 'node' ? info.value?.node : undefined));
+const project = computed(() => s.value.scenario === 'project');
+const files = computed(() => [
+  ...new Set(allNodes(node.value ? [node.value] : []).flatMap((n) => n.files ?? [])),
+]);
+const attached = computed(
+  () => !!s.value.project && s.value.project.root === workspace.value?.rootPath && files.value.length > 0
 );
-
-const selectedNodeRelations = computed(() => {
-  if (!selectedNodeInfo.value) return [];
-  const nodeId = selectedNodeInfo.value.node.id;
-  return (activeSession.value.relations ?? [])
-    .filter((r) => r.fromId === nodeId || r.toId === nodeId)
-    .map((r) => {
-      const isOutgoing = r.fromId === nodeId;
-      const peerId = isOutgoing ? r.toId : r.fromId;
-      const peerLabel =
-        findNodePath(activeSession.value.tree, peerId)?.node.label ?? 'Unknown';
-      return {
-        ...r,
-        isOutgoing,
-        peerId,
-        peerLabel,
-      };
-    });
+const locked = computed(() => !!node.value && protectedPath(s.value.tree, node.value.id));
+const sourceOnly = computed(
+  () =>
+    project.value &&
+    node.value?.sourceDescription !== undefined &&
+    node.value.prompt === node.value.sourceDescription
+);
+const text = computed(() => node.value?.prompt ?? currentPrompt.value);
+const review = computed(() => {
+  const value = (node.value ?? s.value).quality;
+  return value?.text === text.value ? value : undefined;
 });
-
-async function submitNodeRefine() {
-  if (!selectedNodeInfo.value || !nodeRefineInput.value.trim()) return;
-  const text = nodeRefineInput.value.trim();
-  nodeRefineInput.value = '';
-  await enrichNodePromptWithAi(selectedNodeInfo.value.node.id, text);
-}
-
-watch(() => selectedNodeInfo.value?.node.id, id => { if (id && activeSession.value.project) activeTab.value = 'node'; });
-
+const summary = computed(() =>
+  eligible.value
+    .flatMap((n) =>
+      n.quality && n.quality.text === n.prompt ? [{ id: n.id, label: n.label, total: n.quality.total }] : []
+    )
+    .sort((a, b) => a.total - b.total)
+);
+const policies: [Strategy, string, string][] = [
+  ['structured', '结构化', 'Structured'],
+  ['precise', '补齐边界', 'Clarify'],
+  ['concise', '精简', 'Concise'],
+  ['system', '系统提示词', 'System prompt'],
+  ['user', '用户提示词', 'User prompt'],
+];
+const issues = computed(() => validateTree(s.value.tree, s.value.relations));
+const compareId = ref('');
+const comparison = computed(() => {
+  const versions = [...s.value.versions].reverse();
+  const base =
+    versions.find((v) => v.id === compareId.value) ?? versions.find((v) => v.content !== currentPrompt.value);
+  return computeLineDiff(base?.content ?? '', currentPrompt.value);
+});
+const editing = ref(false);
+const draft = ref('');
+const body = ref<HTMLElement>();
+const suggestions = ref<HTMLElement>();
 watch(
-  () => props.preferredTab,
-  (tab) => {
-    if (tab) activeTab.value = tab;
-  }
-);
-
-const readOnly = computed(() => !!selectedNodeInfo.value &&
-  protectedPath(activeSession.value.tree, selectedNodeInfo.value.node.id));
-const editablePrompt = computed({
-  get: () => currentPrompt.value,
-  set: (content: string) => {
-    activeSession.value.finalPrompt = content;
-    activeSession.value.treeDirty = false;
+  progress,
+  (v) => {
+    if (!v && proposals.value.length) suggestions.value?.scrollIntoView({ block: 'start' });
   },
-});
-const previewHtml = computed(() =>
-  renderSafeMarkdown(resolvedFinalPrompt.value)
+  { flush: 'post' }
 );
-
-async function handleCopyTotal(withWorkspaceHint = false) {
-  await copyFinalPrompt(withWorkspaceHint);
-  justCopied.value = true;
-  setTimeout(() => {
-    justCopied.value = false;
-  }, 1500);
+watch([() => node.value?.id, () => props.preferredTab], () => {
+  instruction.value = '';
+  editing.value = false;
+  body.value?.scrollTo(0, 0);
+});
+function edit(value: string) {
+  if (node.value) updateNodePrompt(node.value.id, value);
+  else draft.value = value;
 }
-
-async function handleCopyNode() {
-  if (!selectedNodeInfo.value) return;
-  await copyNodePrompt(selectedNodeInfo.value.node.id);
-  justCopiedNode.value = true;
-  setTimeout(() => {
-    justCopiedNode.value = false;
-  }, 1500);
+function saveDraft() {
+  if (currentPrompt.value && s.value.versions.at(-1)?.content !== currentPrompt.value)
+    saveVersion(currentPrompt.value);
+  saveVersion(draft.value);
+  editing.value = false;
+}
+function unlock() {
+  if (!node.value) return;
+  pushUndoSnapshot();
+  for (const n of nodePath(s.value.tree, node.value.id)) n.decision = 'auto';
+  s.value.treeDirty = true;
+}
+function copy() {
+  if (node.value) void copyNodePrompt(node.value.id);
+  else void copyFinalPrompt();
+}
+function batch(scoreOnly = false) {
+  const count = eligible.value.length;
+  if (
+    count > 1 &&
+    !confirm(
+      en.value
+        ? 'Send ' + count + ' sections as separate API requests?'
+        : '将逐段发起 ' + count + ' 次 API 请求，是否继续？'
+    )
+  )
+    return;
+  void run(scoreOnly ? 'score' : 'optimize', eligible.value);
+}
+function choose(id: string) {
+  selectNode(id);
+  emit('tab', 'node');
+}
+defineExpose({ optimizeOriginal: () => run('optimize', [undefined]) });
+function close() {
+  if (
+    (proposals.value.length || editing.value || progress.value) &&
+    !confirm(en.value ? 'Discard pending edits and close?' : '放弃未采用的改动并关闭？')
+  )
+    return;
+  emit('close');
+}
+const siblings = computed(() => {
+  if (!node.value) return [];
+  return nodePath(s.value.tree, node.value.id).at(-2)?.children ?? s.value.tree;
+});
+const position = computed(() => (node.value ? siblings.value.indexOf(node.value) : -1));
+function shift(delta: number) {
+  const list = siblings.value;
+  const index = position.value;
+  if (locked.value || index < 0 || !list[index + delta]) return;
+  pushUndoSnapshot();
+  const [current] = list.splice(index, 1);
+  list.splice(index + delta, 0, current);
+  s.value.treeDirty = true;
+  s.value.updatedAt = Date.now();
+}
+function revert() {
+  if (node.value?.originalPrompt !== undefined) updateNodePrompt(node.value.id, node.value.originalPrompt);
 }
 </script>
 
 <template>
-  <div class="h-full min-h-0 overflow-hidden flex flex-col bg-[var(--bg-surface)] min-w-0">
-    <!-- Minimal 2-Tab Header -->
-    <div
-      class="h-11 px-5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0"
-    >
-      <div class="flex items-center gap-5 text-xs">
-        <button
-          type="button"
-          class="h-11 border-b-2 transition-colors"
-          :class="
-            activeTab === 'node'
-              ? 'border-[var(--text-primary)] text-[var(--text-primary)] font-medium'
-              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-          "
-          @click="activeTab = 'node'"
-        >
-          {{ activeSession.project ? (locale === 'zh' ? '修改功能' : 'Edit feature') : t('drawer.tabNode') }}
-        </button>
-
-        <button
-          type="button"
-          class="h-11 border-b-2 transition-colors"
-          :class="
-            activeTab === 'total'
-              ? 'border-[var(--text-primary)] text-[var(--text-primary)] font-medium'
-              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-          "
-          @click="activeTab = 'total'"
-        >
-          {{ t('drawer.tabTotal') }}
-        </button>
-      </div>
-
-      <button
-        type="button"
-        class="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
-        :title="t('drawer.close')"
-        @click="$emit('close')"
-      >
-        <X class="w-3.5 h-3.5" />
+  <section class="studio flex h-full flex-col text-xs">
+    <div class="bar border-b border-[var(--border-hairline)] px-4 py-3">
+      <button data-testid="node-tab" :disabled="!info" :class="{ active: node }" @click="emit('tab', 'node')">
+        {{ en ? 'Section' : '节点提示词' }}
       </button>
+      <button data-testid="total-tab" :class="{ active: !node }" @click="emit('tab', 'total')">
+        {{ en ? 'Final prompt' : '完整提示词' }}
+      </button>
+      <button class="ml-auto" :aria-label="en ? 'Close' : '关闭'" @click="close"><X /></button>
     </div>
-
-    <!-- TAB 1: Selected Module / Node Dedicated Prompt -->
-    <div v-if="activeTab === 'node'" class="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <template v-if="selectedNodeInfo">
-        <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1 text-[11px] text-[var(--text-muted)] flex-wrap">
-                <template v-for="(seg, i) in selectedNodeInfo.path" :key="i">
-                  <ChevronRight v-if="i > 0" class="w-3 h-3 shrink-0" />
-                  <span>{{ seg }}</span>
-                </template>
-              </div>
-              <h3 class="mt-1 text-[15px] font-semibold text-[var(--text-primary)]">
-                {{ selectedNodeInfo.node.label }}
-              </h3>
-            </div>
-
-            <label class="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer shrink-0 pt-1">
-              <input
-                type="checkbox"
-                :disabled="readOnly" :checked="selectedNodeInfo.node.checked"
-                class="rounded accent-[var(--text-primary)]"
-                @change="toggleNodeCheck(selectedNodeInfo.node.id)"
-              />
-              <span>{{ t('drawer.enableNode') }}</span>
-            </label>
+    <div ref="body" class="min-h-0 flex-1 overflow-auto">
+      <section class="part">
+        <template v-if="node">
+          <p v-if="info && info.path.length > 1" class="muted">{{ info.path.slice(0, -1).join(' / ') }}</p>
+          <div class="bar">
+            <h2 class="mr-auto">{{ node.label }}</h2>
+            <template v-if="!project && !locked && siblings.length > 1">
+              <button
+                data-testid="up"
+                :disabled="position <= 0"
+                :title="en ? 'Move up' : '上移'"
+                @click="shift(-1)"
+              >
+                <ArrowUp />
+              </button>
+              <button
+                data-testid="down"
+                :disabled="position >= siblings.length - 1"
+                :title="en ? 'Move down' : '下移'"
+                @click="shift(1)"
+              >
+                <ArrowDown />
+              </button>
+            </template>
+            <button v-if="locked" @click="unlock">{{ en ? 'Unlock' : '解锁分支' }}</button>
+            <span v-if="!node.checked" class="text-amber-600">{{
+              en ? 'Excluded from preview' : '未勾选，成稿不包含此段'
+            }}</span>
           </div>
-
-          <FeatureEditor v-if="activeSession.project" :key="selectedNodeInfo.node.id" :node="selectedNodeInfo.node" :locked="readOnly" />
-
-          <component :is="activeSession.project ? 'details' : 'div'" class="space-y-2">
-          <summary v-if="activeSession.project" class="text-xs cursor-pointer text-[var(--text-secondary)]">{{ locale === 'zh' ? '编辑节点提示词' : 'Edit module prompt' }}</summary>
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
-              <span>{{ t('drawer.nodePromptHint') }}</span>
-              <Loader2
-                v-if="enrichingNodeId === selectedNodeInfo.node.id"
-                class="w-3.5 h-3.5 animate-spin text-emerald-600"
-              />
-            </div>
-
+          <template v-if="project && node.sourceDescription">
+            <p v-if="node.prompt !== node.sourceDescription" class="muted">{{ node.sourceDescription }}</p>
+            <p v-if="node.sourceState" class="text-amber-600">
+              {{ en ? 'Source changed. Check your instructions.' : '来源已变化，请核对修改要求。' }}
+            </p>
+            <p class="max-h-20 overflow-auto font-mono text-[11px] break-all">{{ files.join(' · ') }}</p>
             <textarea
-              :readonly="readOnly" :value="selectedNodeInfo.node.prompt"
-              rows="7"
-              :placeholder="t('drawer.nodePromptPlaceholder')"
-              class="w-full p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] focus:bg-[var(--bg-surface)] focus:border-[var(--border-strong)] text-[13px] leading-relaxed text-[var(--text-primary)] resize-y focus:outline-none transition-colors"
-              @change="
-                updateNodePrompt(
-                  selectedNodeInfo.node.id,
-                  ($event.target as HTMLTextAreaElement).value
-                )
+              data-testid="request"
+              :disabled="locked"
+              v-model="node.changeRequest"
+              rows="3"
+              :placeholder="en ? 'What should change?' : '希望这个功能怎么改？'"
+            />
+            <p class="muted">
+              {{
+                attached
+                  ? en
+                    ? 'Includes excerpts of linked files. Your project stays read-only.'
+                    : '将发送关联源码节选。项目始终只读。'
+                  : en
+                    ? 'Uses saved descriptions and paths only.'
+                    : '仅使用已保存的描述和路径。'
+              }}
+            </p>
+            <button
+              data-testid="change"
+              class="primary"
+              :disabled="locked || disabled || !node.changeRequest?.trim()"
+              @click="run('change', [node])"
+            >
+              <Sparkles />{{ en ? 'Draft change prompt' : '生成修改提示词' }}
+            </button>
+          </template>
+          <div class="bar">
+            <strong>{{
+              sourceOnly ? (en ? 'Observed behavior' : '当前行为') : en ? 'Section text' : '本段内容'
+            }}</strong>
+            <button
+              v-if="node.originalPrompt && node.originalPrompt !== node.prompt"
+              :disabled="locked"
+              class="ml-auto"
+              @click="revert"
+            >
+              {{ en ? 'Restore original' : '还原原文' }}
+            </button>
+          </div>
+          <textarea
+            data-testid="section-text"
+            :value="node.prompt"
+            :disabled="locked"
+            rows="5"
+            @input="edit(($event.target as HTMLTextAreaElement).value)"
+          />
+          <ul v-if="node.criteria?.length" class="muted list-disc pl-4">
+            <li v-for="c in node.criteria" :key="c">{{ c }}</li>
+          </ul>
+        </template>
+        <template v-else>
+          <div class="bar">
+            <h2>{{ en ? 'Live preview' : '实时预览' }}</h2>
+            <span class="muted">{{ finalPromptTokens }} tokens</span>
+            <button
+              class="ml-auto"
+              v-if="!editing && currentPrompt"
+              @click="
+                draft = currentPrompt;
+                editing = true;
               "
+            >
+              {{ en ? 'Edit' : '编辑成稿' }}
+            </button>
+          </div>
+          <details v-if="s.scenario === 'rewrite'">
+            <summary>{{ en ? 'Compare with original' : '对照原始提示词' }}</summary>
+            <pre>{{ s.rawInput }}</pre>
+          </details>
+          <details v-if="s.versions.some((v) => v.content !== currentPrompt)">
+            <summary>{{ en ? 'Compare with saved version' : '对比历史版本' }}</summary>
+            <select v-model="compareId" class="my-2 w-full">
+              <option value="">{{ en ? 'Latest different version' : '最近一次不同的版本' }}</option>
+              <option v-for="v in s.versions" :key="v.id" :value="v.id">{{ v.label }}</option>
+            </select>
+            <div class="change">
+              <div v-for="(line, i) in comparison.lines" :key="i" :class="line.type">
+                {{ line.type === 'add' ? '+ ' : line.type === 'remove' ? '− ' : '  ' }}{{ line.text }}
+              </div>
+            </div>
+          </details>
+          <template v-if="editing">
+            <textarea v-model="draft" rows="10" data-testid="final-edit" />
+            <div class="bar">
+              <button :disabled="!draft.trim()" @click="saveDraft">
+                {{ en ? 'Save version' : '保存版本' }}</button
+              ><button @click="editing = false">{{ en ? 'Cancel' : '取消' }}</button>
+            </div>
+          </template>
+          <pre v-else-if="currentPrompt" data-testid="final" class="max-h-[32vh] overflow-auto">{{
+            resolvedFinalPrompt
+          }}</pre>
+          <p v-else class="muted">
+            {{
+              project
+                ? en
+                  ? 'Select a feature, describe the change and accept the draft.'
+                  : '点击功能节点，描述修改要求，采用建议后在这里查看成稿。'
+                : en
+                  ? 'Check sections on the tree.'
+                  : '请先勾选要组合的节点。'
+            }}
+          </p>
+          <div v-for="key in detectedVariables" :key="key" class="bar">
+            <label>{{ key }}</label
+            ><input
+              class="flex-1 min-w-0"
+              v-model="variableValues[key]"
+              :placeholder="en ? 'Value for copy' : '复制时替换的值'"
             />
           </div>
-
-          <div class="space-y-2.5">
-            <div class="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                :disabled="readOnly || Boolean(enrichingNodeId)"
-                class="h-8 px-3 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
-                @click="enrichNodePromptWithAi(selectedNodeInfo.node.id)"
-              >
-                <Loader2
-                  v-if="enrichingNodeId === selectedNodeInfo.node.id"
-                  class="w-3.5 h-3.5 animate-spin text-emerald-600"
-                />
-                <Sparkles v-else class="w-3.5 h-3.5 text-emerald-600" />
-                <span>{{ t('drawer.enrichNode') }}</span>
-              </button>
-
-              <button
-                type="button"
-                :disabled="readOnly || Boolean(expandingNodeId)"
-                class="h-8 px-3 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 disabled:opacity-40 transition-colors"
-                @click="expandNodeWithAi(selectedNodeInfo.node.id)"
-              >
-                <Loader2
-                  v-if="expandingNodeId === selectedNodeInfo.node.id"
-                  class="w-3.5 h-3.5 animate-spin text-emerald-600"
-                />
-                <GitBranchPlus v-else class="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>{{ t('drawer.expandSubmodule') }}</span>
-              </button>
-            </div>
-
-            <div
-              class="flex items-center gap-1.5 pl-3 pr-1.5 h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] focus-within:border-[var(--border-strong)] focus-within:bg-[var(--bg-surface)] transition-colors"
+          <p v-if="detectedVariables.length" class="muted">
+            {{ en ? 'API reviews use placeholders, not their values.' : '优化和评分使用变量占位符。' }}
+          </p>
+          <div v-for="warning in issues" :key="warning.relation.id" class="text-amber-600">
+            {{ warning.type }} · {{ warning.from.label }} → {{ warning.to.label }}
+          </div>
+          <div class="bar">
+            <button @click="setAllChecked(true)">{{ en ? 'Select all' : '全选' }}</button
+            ><button @click="setAllChecked(false)">{{ en ? 'Clear selection' : '清空勾选' }}</button>
+            <span class="muted ml-auto">{{ treeCounts.checked }} / {{ treeCounts.total }}</span>
+          </div>
+          <div class="bar" v-if="s.versions.length">
+            <select
+              class="flex-1 min-w-0"
+              :value="s.treeDirty ? '' : s.activeVersionId"
+              @change="switchVersion(($event.target as HTMLSelectElement).value)"
             >
-              <input
-                v-model="nodeRefineInput"
-                type="text"
-                :placeholder="t('drawer.nodeRefinePlaceholder', { name: selectedNodeInfo.node.label })"
-                class="flex-1 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                @keydown.enter.prevent="submitNodeRefine"
-              />
-              <button
-                type="button"
-                :disabled="readOnly || !nodeRefineInput.trim() || Boolean(enrichingNodeId)"
-                class="h-5 w-5 rounded bg-[var(--text-primary)] text-[var(--bg-surface)] disabled:opacity-25 flex items-center justify-center"
-                @click="submitNodeRefine"
-              >
-                <ArrowUp class="w-3 h-3" />
-              </button>
-            </div>
+              <option value="" disabled>{{ en ? 'Version history' : '历史版本' }}</option>
+              <option v-for="v in [...s.versions].reverse()" :key="v.id" :value="v.id">{{ v.label }}</option>
+            </select>
+            <button @click="s.treeDirty = true">{{ en ? 'Use tree' : '恢复树预览' }}</button>
           </div>
-
-          </component>
-          <div v-if="selectedNodeRelations.length > 0" class="pt-1 space-y-1.5">
-            <div class="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
-              <Link2 class="w-3 h-3" />
-              <span>{{ t('drawer.nodeRelations', { count: selectedNodeRelations.length }) }}</span>
-            </div>
-            <div class="space-y-1">
-              <div
-                v-for="rel in selectedNodeRelations"
-                :key="rel.id"
-                class="px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-2 text-xs"
-              >
-                <button
-                  type="button"
-                  class="flex items-center gap-1.5 min-w-0 text-left hover:underline"
-                  @click="selectNode(rel.peerId)"
-                >
-                  <span class="px-1.5 py-0.2 rounded bg-[var(--bg-subtle)] text-[10.5px] font-medium text-[var(--text-secondary)] shrink-0">
-                    {{ rel.isOutgoing ? '→' : '←' }} {{ getRelationLabel(rel.type) }}
-                  </span>
-                  <span class="font-medium text-[var(--text-primary)] truncate">
-                    {{ rel.peerLabel }}
-                  </span>
-                  <span v-if="rel.label" class="text-[11px] text-[var(--text-muted)] truncate">
-                    · {{ rel.label }}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="text-[var(--text-muted)] hover:text-rose-500 shrink-0"
-                  @click="deleteRelation(rel.id)"
-                >
-                  <X class="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="selectedNodeInfo.node.children.length > 0" class="pt-2 space-y-2">
-            <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
-              {{ t('drawer.childPrompts') }}
-            </div>
-            <div class="space-y-1.5">
-              <button
-                v-for="child in selectedNodeInfo.node.children"
-                :key="child.id"
-                type="button"
-                class="w-full text-left p-2.5 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] bg-[var(--bg-canvas)]/60 hover:bg-[var(--bg-surface)] transition-colors space-y-1"
-                @click="selectNode(child.id)"
-              >
-                <div class="flex items-center justify-between gap-2">
-                  <span
-                    class="text-xs font-medium"
-                    :class="child.checked ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] line-through'"
-                  >
-                    {{ child.label }}
-                  </span>
-                  <ChevronRight class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                </div>
-                <p class="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                  {{ child.prompt }}
-                </p>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <footer
-          class="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0"
-        >
-          <button
-            type="button"
-            class="h-8 px-3.5 rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 text-xs font-medium flex items-center gap-1.5 transition-opacity"
-            @click="handleCopyNode"
-          >
-            <Check v-if="justCopiedNode" class="w-3.5 h-3.5" />
-            <Copy v-else class="w-3.5 h-3.5" />
-            <span>{{ justCopiedNode ? t('drawer.copiedNode') : t('drawer.copyNodePrompt') }}</span>
-          </button>
-
-          <button
-            type="button"
-            :disabled="isComposing || treeCounts.checked === 0"
-            class="h-8 px-3 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors"
-            @click="activeTab = 'total'; composePrompt()"
-          >
-            <Sparkles class="w-3.5 h-3.5 text-emerald-600" />
-            <span>{{ t('drawer.composeAll') }}</span>
-          </button>
-        </footer>
-      </template>
-
-      <div
-        v-else
-        class="flex-1 flex items-center justify-center p-8 text-xs text-[var(--text-muted)] text-center"
-      >
-        {{ t('drawer.emptyNodeHint') }}
-      </div>
-    </div>
-
-    <!-- TAB 2: Full Combined Prompt -->
-    <div v-else class="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div
-        class="px-5 py-2 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs shrink-0"
-      >
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            class="px-2 py-0.5 rounded text-[11.5px] transition-colors"
-            :class="
-              totalSubMode === 'preview'
-                ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] font-medium'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            "
-            @click="totalSubMode = 'preview'"
-          >
-            {{ t('drawer.preview') }}
-          </button>
-          <button
-            type="button"
-            class="px-2 py-0.5 rounded text-[11.5px] transition-colors"
-            :class="
-              totalSubMode === 'edit'
-                ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] font-medium'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            "
-            @click="totalSubMode = 'edit'"
-          >
-            {{ t('drawer.edit') }}
-          </button>
-          <button
-            type="button"
-            class="px-2 py-0.5 rounded text-[11.5px] transition-colors"
-            :class="
-              totalSubMode === 'diff'
-                ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)] font-medium'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            "
-            @click="totalSubMode = 'diff'"
-          >
-            {{ t('drawer.diff') }}
-          </button>
-        </div>
-
-        <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-          <button
-            v-if="activeSession.tree.length > 0 && !isComposing"
-            type="button"
-            :disabled="treeCounts.checked === 0"
-            class="h-6 px-2 rounded-md border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)] flex items-center gap-1 transition-colors"
-            @click="instantAssemblePrompt()"
-          >
-            <RefreshCw class="w-3 h-3" />
-            <span>{{ t('drawer.instantAssemble') }}</span>
-          </button>
-
-          <button
-            v-if="activeSession.tree.length > 0 && !isComposing"
-            type="button"
-            :disabled="treeCounts.checked === 0"
-            class="h-6 px-2 rounded-md bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--border-hairline)] flex items-center gap-1 transition-colors"
-            @click="composePrompt()"
-          >
-            <Sparkles class="w-3 h-3 text-emerald-600" />
-            <span>{{ t('drawer.aiPolish') }}</span>
-          </button>
-
-          <span v-if="isComposing" class="inline-flex items-center gap-1 text-emerald-600">
-            <Loader2 class="w-3 h-3 animate-spin" />
-            <span>{{ t('drawer.polishing') }}</span>
-          </span>
-
-          <span v-if="finalPromptTokens > 0">{{ finalPromptTokens }} tok</span>
-
+        </template>
+      </section>
+      <section v-if="!editing" class="part">
+        <div class="bar">
+          <h2>{{ en ? 'Optimize & evaluate' : '优化与评分' }}</h2>
           <select
-            v-if="activeSession.versions.length > 1"
-            :value="activeSession.activeVersionId"
-            class="h-6 px-1.5 rounded bg-[var(--bg-subtle)] text-[11px] text-[var(--text-primary)] focus:outline-none max-w-[100px]"
-            @change="switchVersion(($event.target as HTMLSelectElement).value)"
+            class="ml-auto"
+            v-model="strategy"
+            data-testid="strategy"
+            :aria-label="en ? 'Optimization template' : '优化模板'"
           >
-            <option v-for="ver in activeSession.versions" :key="ver.id" :value="ver.id">
-              {{ ver.label }}
-            </option>
+            <option v-for="[key, cn, us] in policies" :key="key" :value="key">{{ en ? us : cn }}</option>
           </select>
         </div>
-      </div>
-
-      <!-- Detected {{variable}} slots bar -->
-      <div
-        v-if="detectedVariables.length > 0 && totalSubMode !== 'diff'"
-        class="px-5 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 flex items-center gap-2 flex-wrap shrink-0"
-      >
-        <span class="text-[11px] text-[var(--text-muted)] shrink-0">{{ t('drawer.varFill') }}</span>
-        <div
-          v-for="varName in detectedVariables"
-          :key="varName"
-          class="flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px]"
-        >
-          <span class="font-mono text-emerald-700 dark:text-emerald-400">{{ varName }}</span>
-          <input
-            v-model="variableValues[varName]"
-            type="text"
-            :placeholder="t('drawer.varPlaceholder', { name: varName })"
-            class="w-24 bg-transparent text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-          />
-        </div>
-      </div>
-
-      <!-- Mounted workspace injection toggle -->
-      <div
-        v-if="workspace && totalSubMode !== 'diff'"
-        class="px-5 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/50 flex items-center justify-between gap-2 text-[11px] shrink-0"
-      >
-        <span class="text-[var(--text-muted)] truncate">
-          {{ t('drawer.mountedWorkspace') }}<span class="font-mono text-[var(--text-secondary)]">{{ workspace.name }}</span>
-        </span>
-        <label class="inline-flex items-center gap-1.5 text-[var(--text-secondary)] cursor-pointer shrink-0">
-          <input
-            v-model="activeSession.includeWorkspaceContext"
-            type="checkbox"
-            class="rounded accent-[var(--text-primary)]"
-          />
-          <span>{{ t('drawer.injectWorkspace') }}</span>
-        </label>
-      </div>
-
-      <div v-if="totalSubMode === 'preview'" class="flex-1 overflow-y-auto px-5 py-4">
-        <div
-          v-if="currentPrompt"
-          class="pm-prose max-w-[70ch]"
-          v-html="previewHtml"
+        <input
+          v-model="instruction"
+          data-testid="hint"
+          class="w-full"
+          :placeholder="
+            en
+              ? 'Optional revision, e.g. keep it under 200 words'
+              : '补充优化要求，如保留术语、控制在 200 字以内'
+          "
         />
-        <div
-          v-else
-          class="h-full flex items-center justify-center text-xs text-[var(--text-muted)] text-center"
-        >
-          {{ t('drawer.emptyTotalHint') }}
+        <div class="bar">
+          <button
+            class="primary"
+            data-testid="optimize"
+            :disabled="locked || disabled || !text.trim()"
+            @click="run('optimize', [node])"
+          >
+            <Sparkles />{{
+              node ? (en ? 'Optimize section' : '优化本段') : en ? 'Optimize prompt' : '优化全文'
+            }}
+          </button>
+          <button data-testid="score" :disabled="disabled || !text.trim()" @click="run('score', [node])">
+            <Gauge />{{ en ? 'Score' : '评分' }}
+          </button>
         </div>
-      </div>
-
-      <textarea
-        v-else-if="totalSubMode === 'edit'"
-        v-model="editablePrompt"
-        class="flex-1 w-full px-5 py-4 bg-transparent font-mono text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none focus:outline-none"
-      />
-
-      <!-- Diff View -->
-      <div v-else class="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          class="px-5 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 flex items-center justify-between gap-2 text-[11.5px] shrink-0"
-        >
-          <div class="flex items-center gap-2">
-            <span class="text-[var(--text-muted)]">{{ t('drawer.diffBase') }}</span>
-            <select
-              v-model="diffBaseId"
-              class="h-6 px-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-primary)] focus:outline-none"
-            >
-              <option value="__prev__">{{ t('drawer.diffPrev') }}</option>
-              <option value="__raw__">{{ t('drawer.diffRaw') }}</option>
-              <option
-                v-for="ver in activeSession.versions"
-                :key="ver.id"
-                :value="ver.id"
-              >
-                {{ ver.label }}
-              </option>
-            </select>
-          </div>
-
-          <div class="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-            <span class="text-emerald-600 dark:text-emerald-400">+{{ diffResult.added }}</span>
-            <span class="text-rose-600 dark:text-rose-400">-{{ diffResult.removed }}</span>
-          </div>
+        <div class="bar">
+          <button data-testid="batch" :disabled="disabled || !eligible.length" @click="batch()">
+            <Layers />{{ en ? 'Optimize selected' : '逐段优化' }} · {{ eligible.length }}
+          </button>
+          <button data-testid="score-all" :disabled="disabled || !eligible.length" @click="batch(true)">
+            {{ en ? 'Score selected' : '逐段评分' }}
+          </button>
         </div>
-
-        <div class="flex-1 overflow-y-auto font-mono text-[12px] leading-relaxed">
+        <details v-if="summary.length && !node" data-testid="scores" open>
+          <summary>
+            {{ en ? 'Section scores · lowest first' : '分段得分 · 低分优先' }} {{ summary.length }} /
+            {{ eligible.length }}
+          </summary>
+          <div class="mt-2 grid gap-1 max-h-36 overflow-auto">
+            <button v-for="item in summary" :key="item.id" @click="choose(item.id)">
+              <span class="mr-auto truncate">{{ item.label }}</span
+              ><b class="tabular-nums">{{ item.total }} / 100</b>
+            </button>
+          </div>
+        </details>
+        <p v-if="project" class="muted">
+          {{ en ? 'Batch actions include edited prompts only.' : '批量处理仅包含已撰写并勾选的修改提示词。' }}
+        </p>
+        <div v-if="progress" role="status" class="bar">
+          <Loader2 class="animate-spin" />{{ progress }}
+          <button class="ml-auto" @click="cancel">{{ en ? 'Stop' : '停止' }}</button>
+        </div>
+        <p v-if="failure" role="alert" class="text-rose-600">{{ failure }}</p>
+        <template v-if="review">
+          <div class="bar">
+            <strong data-testid="rating" class="text-base tabular-nums">{{ review.total }} / 100</strong
+            ><span class="muted">{{ review.model }} · {{ en ? 'Model estimate' : '模型估分' }}</span>
+          </div>
           <div
-            v-for="(line, idx) in diffResult.lines"
-            :key="idx"
-            class="px-4 py-0.5 flex items-start gap-2.5 whitespace-pre-wrap break-all"
-            :class="
-              line.type === 'add'
-                ? 'bg-emerald-50/90 text-emerald-950 dark:bg-emerald-950/35 dark:text-emerald-200'
-                : line.type === 'remove'
-                  ? 'bg-rose-50/90 text-rose-950 dark:bg-rose-950/35 dark:text-rose-200'
-                  : 'text-[var(--text-secondary)]'
+            v-for="[id, cn, us] in rubric"
+            :key="id"
+            class="grid grid-cols-[92px_1fr_44px] items-center gap-2"
+          >
+            <span>{{ en ? us : cn }}</span>
+            <div class="rounded bg-[var(--bg-subtle)] overflow-hidden">
+              <div class="h-1.5 bg-emerald-600" :style="{ width: review.marks[id] * 5 + '%' }" />
+            </div>
+            <span class="tabular-nums text-right">{{ review.marks[id] }}/20</span>
+          </div>
+          <p v-for="line in review.advice" :key="line" class="muted">{{ line }}</p>
+          <button
+            :disabled="disabled || locked"
+            @click="
+              instruction = review.advice.join(' ');
+              run('optimize', [node]);
             "
           >
-            <span class="w-4 shrink-0 select-none text-center opacity-70">
-              {{ line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ' }}
-            </span>
-            <span class="flex-1 min-w-0">{{ line.text || ' ' }}</span>
-          </div>
-        </div>
-      </div>
-
-      <footer
-        class="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0"
-      >
-        <div class="flex items-center gap-1.5 relative">
-          <button
-            type="button"
-            :disabled="!currentPrompt.trim()"
-            class="h-8 px-4 rounded-lg bg-[var(--text-primary)] text-[var(--bg-surface)] hover:opacity-90 disabled:opacity-30 text-xs font-medium flex items-center gap-1.5 transition-opacity"
-            title="Ctrl + Shift + C"
-            @click="handleCopyTotal(false)"
-          >
-            <Check v-if="justCopied" class="w-3.5 h-3.5" />
-            <Copy v-else class="w-3.5 h-3.5" />
-            <span>{{ justCopied ? t('drawer.copied') : t('drawer.copyTotal') }}</span>
+            {{ en ? 'Use feedback for next pass' : '按建议继续优化' }}
           </button>
-
-          <div class="relative">
-            <button
-              type="button"
-              :disabled="!currentPrompt.trim() && activeSession.tree.length === 0"
-              class="h-8 px-2 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              :title="t('drawer.exportMulti')"
-              @click="exportMenuOpen = !exportMenuOpen"
-            >
-              <Download class="w-3.5 h-3.5" />
-              <ChevronDown class="w-3 h-3" />
-            </button>
-
+        </template>
+      </section>
+      <section ref="suggestions" v-if="proposals.length" class="part" data-testid="suggestions">
+        <div class="bar">
+          <h2>{{ en ? 'Proposed revisions' : '待采用建议' }} · {{ proposals.length }}</h2>
+          <button
+            class="ml-auto"
+            v-if="proposals.length > 1"
+            :disabled="disabled"
+            data-testid="accept-all"
+            @click="accept(proposals)"
+          >
+            {{ en ? 'Accept all' : '全部采用' }}
+          </button>
+        </div>
+        <article v-for="p in proposals" :key="p.id ?? 'total'" class="space-y-2 py-2">
+          <div class="bar">
+            <strong>{{ p.label }}</strong
+            ><span class="ml-auto tabular-nums">{{ p.before.total }} → {{ p.after.total }} / 100</span>
+          </div>
+          <div class="change">
             <div
-              v-if="exportMenuOpen"
-              class="absolute bottom-full left-0 mb-1.5 w-48 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg py-1 z-30 text-xs"
+              v-for="(line, i) in computeLineDiff(p.before.text, p.after.text).lines"
+              :key="i"
+              :class="line.type"
             >
-              <button
-                v-for="adapter in exportAdapters"
-                :key="adapter.id"
-                type="button"
-                class="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-                :title="adapter.description"
-                @click="handleExport(adapter.id)"
-              >
-                {{ adapter.label }}
-              </button>
+              {{ line.type === 'add' ? '+ ' : line.type === 'remove' ? '− ' : '  ' }}{{ line.text }}
             </div>
           </div>
-
-          <button
-            type="button"
-            :disabled="!currentPrompt.trim() && activeSession.tree.length === 0"
-            class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            :title="t('drawer.saveTemplate')"
-            @click="saveCurrentAsTemplate()"
-          >
-            <BookmarkPlus class="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            v-if="workspace"
-            type="button"
-            :disabled="!currentPrompt.trim()"
-            class="h-8 w-8 rounded-lg border border-[var(--border-hairline)] hover:border-[var(--border-strong)] disabled:opacity-30 flex items-center justify-center text-[var(--text-secondary)]"
-            :title="t('drawer.copyWithWorkspace')"
-            @click="handleCopyTotal(true)"
-          >
-            <FolderSymlink class="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </footer>
+          <details>
+            <summary>{{ en ? 'Scores & feedback' : '查看分项与建议' }}</summary>
+            <p v-for="[id, cn, us] in rubric" :key="id">
+              {{ en ? us : cn }} · {{ p.before.marks[id] }} → {{ p.after.marks[id] }}
+            </p>
+            <p>{{ p.before.advice.join(' ') }}</p>
+            <p>{{ p.after.advice.join(' ') }}</p>
+          </details>
+          <div class="bar">
+            <button class="primary" data-testid="accept" :disabled="disabled" @click="accept([p])">
+              <Check />{{ en ? 'Accept' : '采用' }}</button
+            ><button @click="dismiss(p)">{{ en ? 'Discard' : '放弃' }}</button
+            ><button v-if="p.id" @click="choose(p.id)">{{ en ? 'Locate' : '查看节点' }}</button>
+          </div>
+        </article>
+      </section>
     </div>
-  </div>
+    <div class="bar p-3 border-t border-[var(--border-hairline)]">
+      <button class="primary" data-testid="copy" :disabled="!text.trim() || editing" @click="copy">
+        <Copy />{{ node ? (en ? 'Copy section' : '复制本段') : en ? 'Copy prompt' : '复制成稿' }}
+      </button>
+      <button v-if="node" @click="emit('tab', 'total')">{{ en ? 'Preview' : '预览成稿' }}</button>
+      <template v-else>
+        <button :disabled="!text.trim() || editing" @click="exportFormattedPrompt()"><Download />MD</button
+        ><button :disabled="editing" @click="exportFormattedPrompt('json')">JSON</button>
+        <button :disabled="editing" @click="saveCurrentAsTemplate()">
+          <Bookmark />{{ en ? 'Template' : '存为模板' }}
+        </button>
+      </template>
+    </div>
+  </section>
 </template>
+<style scoped>
+.studio {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.part {
+  padding: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.muted {
+  color: var(--text-secondary);
+}
+h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+button,
+select,
+input,
+textarea {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+textarea {
+  resize: vertical;
+  font-size: 13px;
+  line-height: 1.8;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.16s;
+}
+button:hover:not(:disabled),
+button.active {
+  background: var(--bg-subtle);
+  border-color: var(--text-secondary);
+}
+button:disabled {
+  opacity: 0.45;
+}
+button.primary {
+  background: #047857;
+  color: white;
+  border-color: transparent;
+}
+button.primary:hover:not(:disabled) {
+  background: #065f46;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+svg {
+  height: 14px;
+  width: 14px;
+}
+pre,
+.change {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.change div,
+pre {
+  padding: 6px 10px;
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+.change .add {
+  background: var(--accent-cheap-soft);
+  color: var(--accent-cheap);
+}
+.change .remove {
+  background: var(--accent-expensive-soft);
+  text-decoration: line-through;
+}
+summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+</style>

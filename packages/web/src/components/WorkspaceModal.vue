@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
-import { assistants, assistantName, assistantDestination, askProjectAI } from '@/composables/projectAI';
 import { useProject } from '@/composables/useProject';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
@@ -24,7 +23,7 @@ import {
 
 const { locale, t } = useI18n();
 const { settings, hasValidModelConfig } = useSettings();
-const { job, stop, finish } = useProject();
+const { job, finish } = useProject();
 const { importProjectTree } = useSession();
 const en = computed(() => locale.value === 'en');
 
@@ -76,36 +75,34 @@ async function generateTree(mode: 'local' | 'ai' | 'live') {
   const signal = controller.signal;
   try {
     let result, project: ProjectLink | undefined;
-    const provider = settings.projectAssistant;
-    const modelRevision = provider === 'model' ? settings.modelRevision : undefined;
+    const modelRevision = settings.modelRevision;
     if (mode !== 'ai') {
       const fresh = isElectron.value ? await window.promptree!.rescanWorkspace(ctx.rootPath) : ctx;
       if (!fresh) throw new Error('Project unavailable');
       const sources = await readSourceFiles(fresh,signal);
       signal.throwIfAborted();
       if (mode === 'live') {
-        const paths = sources.filter(f => f.content?.trim()).map(f=>f.path);
-        signal.addEventListener('abort', stop, {once:true});
-        const response = await askProjectAI(provider,ctx.rootPath,mapRequest(paths,locale.value) + sourceContext(sources),modelRevision);
-        signal.removeEventListener('abort',stop);
+        const paths = sources.filter(f=>f.content?.trim()).map(f=>f.path);
+        if (!hasValidModelConfig() || modelRevision !== settings.modelRevision) throw Error('Configure API · 请检查模型设置');
+        const response = await sharedLlmClient.stream({...settings.model},[{ role:'user', content:mapRequest(paths,locale.value) + sourceContext(sources) }],{signal,onChunk:()=>{}});
+
         result = parseProjectAnalysis(response,paths);
         if (result.nodes.reduce((n,x)=>n+x.children.length,0)>10) {
           result.nodes.forEach((node,i) => { node.expanded = i === 0; });
         }
       } else result = buildLocalProjectTree(sources,locale.value);
-      if (isElectron.value) {
-        initializeSource(result.nodes);
-        project = {root:ctx.rootPath, mode:mode === 'local' ? 'local' : provider,
-          editor:mode === 'local' ? provider : undefined, modelRevision, revisions:revisions(fresh),syncedAt:Date.now()};
-      }
+      initializeSource(result.nodes);
+      if (isElectron.value) project = {root:ctx.rootPath, mode:mode === 'local' ? 'local' : 'model', stack:ctx.detectedStack,
+        modelRevision, revisions:revisions(fresh),syncedAt:Date.now()};
     } else {
       if (!hasValidModelConfig()) {
         throw new Error(en.value ? 'Set up a model in Settings first.' : '请先在设置里配置模型。');
       }
       const { messages, paths } = buildProjectAnalysis(ctx.files, locale.value);
       if (!paths.length) throw new Error(en.value ? 'Select readable files.' : '请勾选有可读内容的文件。');
-      const output = await sharedLlmClient.stream(settings.model, messages, { signal, onChunk: () => {} });
+      const output = await sharedLlmClient.stream({...settings.model}, messages, { signal, onChunk: () => {} });
       result = parseProjectAnalysis(output, paths);
+      initializeSource(result.nodes);
     }
     if (signal.aborted || ctx !== workspace.value) return;
     if (!result.nodes.length) {
@@ -244,18 +241,14 @@ function handleBrowserFolderChange(e: Event) {
 
             <section v-if="isElectron" class="rounded-xl p-4 border border-emerald-600/25 bg-emerald-500/5 space-y-2">
               <div class="flex items-center gap-3 justify-between">
-                <h3 class="text-[13px] font-semibold">{{ en ? 'Live feature tree' : '实时功能树' }}</h3>
-                <select v-model="settings.projectAssistant" data-testid="map-assistant" :disabled="!!job" :aria-label="en ? 'Project assistant' : '项目助手'" class="bg-[var(--bg-surface)] h-8 rounded-lg border border-[var(--border-hairline)] px-2 max-w-[42%] ml-auto">
-                  <option v-for="id in assistants" :key="id" :value="id">{{ assistantName(id) }}</option>
-                </select>
+                <h3 class="text-[13px] font-semibold">{{ en ? 'Live API map' : 'API 实时功能树' }}</h3>
                 <button data-testid="live-map" :disabled="!!job || isScanning || !!readingFiles || !sourceCount" @click="generateTree('live')"
                   class="flex gap-2 items-center rounded-lg text-xs px-3 h-8 bg-emerald-700 text-white disabled:opacity-50">
                   <Sparkles class="size-3.5"/>{{ en ? 'Build feature tree' : '生成功能树' }} · {{ sourceCount }}
                 </button>
               </div>
-              <p class="text-xs leading-relaxed text-[var(--text-secondary)]">{{ en ? 'The selected assistant receives excerpts of all scanned source files, regardless of the checkboxes below. Automatic updates may use your quota. You can pause them.' : '所选助手将收到扫描到的全部源码文件节选，不受下方勾选限制。自动同步可能消耗额度，可暂停。' }}</p>
-              <p v-if="settings.projectAssistant === 'model' && hasValidModelConfig()" class="text-xs break-all">{{ assistantDestination('model') }}</p>
-              <p v-if="settings.projectAssistant === 'model' && !hasValidModelConfig()" class="text-xs text-amber-600">{{ en ? 'Configure a model in Settings first.' : '请先在设置中配置模型。' }}</p>
+              <p class="text-xs leading-relaxed">{{ en ? 'API map with automatic sync. Sends excerpts from all scanned source files, independent of selection. Updates can incur charges.' : '使用 API 建树并自动同步。会发送全部扫描到的源码节选，不受下方勾选限制，更新可能产生费用。' }}</p>
+              <p class="text-xs text-emerald-700">{{ settings.model.model }}</p>
             </section>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">

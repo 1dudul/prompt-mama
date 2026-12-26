@@ -72,8 +72,8 @@ const BINARY_EXTS = new Set([
 const KEY_FILE_NAMES = new Set([
   'package.json',
   'README.md',
-  'CLAUDE.md',
-  'AGENTS.md',
+
+
   'tsconfig.json',
   'pyproject.toml',
   'Cargo.toml',

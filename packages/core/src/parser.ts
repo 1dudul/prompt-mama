@@ -80,7 +80,7 @@ export function normalizeFeatureNodes(rawList: unknown[], depth = 0): FeatureNod
         return {
           id: createNodeId(),
           label: item.trim(),
-          prompt: `实现「${item.trim()}」功能，保证交互清晰、状态完备且无报错。`,
+          prompt: item.trim(),
           checked: true,
           expanded: depth < 2,
           children: [],
@@ -98,11 +98,7 @@ export function normalizeFeatureNodes(rawList: unknown[], depth = 0): FeatureNod
       const prompt =
         typeof o.prompt === 'string' && o.prompt.trim()
           ? o.prompt.trim()
-          : note
-            ? `实现「${label}」：${note}。`
-            : label
-              ? `实现「${label}」相关功能与清晰交互状态。`
-              : '';
+          : note ?? label;
       const children = normalizeFeatureNodes(
         Array.isArray(o.children) ? o.children : [],
         depth + 1
@@ -506,10 +502,29 @@ export function decisionConstraints(tree: FeatureNode[], relations: NodeRelation
   return lines.length ? '\n\n# 用户决策与待解决问题（优先于原始目标）\n' + lines.join('\n') : '';
 }
 
-export function effectivePrompt(session: SessionRecord): string {
-  if (!session.treeDirty && session.finalPrompt?.trim()) {
-    const guard = decisionConstraints(session.tree, session.relations ?? []);
-    return !guard || session.finalPrompt.includes(guard) ? session.finalPrompt : session.finalPrompt + guard;
+export function previewPrompt(session: SessionRecord): string {
+  const en = session.language === 'en';
+  if (!session.tree.length) return session.rawInput.trim();
+  if (!allNodes(session.tree).some(n => n.checked)) return '';
+  if (session.scenario === 'rewrite' || session.scenario === 'project') {
+    const parts: string[] = [];
+    function visit(nodes: FeatureNode[]) {
+      for (const n of nodes) {
+        if (!n.checked || n.decision === 'excluded' || n.decision === 'undecided') continue;
+        if (session.scenario === 'rewrite' || n.prompt !== n.sourceDescription) {
+          const text = n.prompt.trim();
+          if (text) parts.push(text);
+        }
+        visit(n.children);
+      }
+    }
+    visit(session.tree);
+    return parts.join('\n\n');
   }
-  return assemblePromptFromTree({rawInput: session.rawInput, nodes: session.tree, relations: session.relations});
+  if (en) return ['# Goal',session.rawInput,'## Requirements',serializeTreeToOutline(session.tree,{onlyChecked:true}),serializeRelationsToText(session.relations,session.tree,{onlyChecked:true}),decisionConstraints(session.tree,session.relations)].filter(Boolean).join('\n\n');
+  return assemblePromptFromTree({rawInput:session.rawInput,nodes:session.tree,relations:session.relations});
+}
+
+export function effectivePrompt(session: SessionRecord): string {
+  return !session.treeDirty && session.finalPrompt?.trim() ? session.finalPrompt : previewPrompt(session);
 }

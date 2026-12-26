@@ -83,17 +83,6 @@ test('extractPromptVariables, applyPromptVariables and formatExportPrompt work c
     '为 Promptree 实现 {{模块}}，再次强调 Promptree 的约束。'
   );
 
-  const mdc = formatExportPrompt({
-    format: 'cursor-mdc',
-    title: '音乐播放器',
-    rawInput: '做一个音乐播放器',
-    finalPrompt: '# 规格\n内容',
-    tree: [],
-    relations: [],
-  });
-  assert.ok(mdc.filename.endsWith('.mdc'));
-  assert.ok(mdc.content.includes('alwaysApply: false'));
-
   const jsonOut = formatExportPrompt({
     format: 'json',
     title: '音乐播放器',

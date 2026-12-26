@@ -24,7 +24,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "accepted",
               "criteria": [
                 "同一文件导入两次，曲库只显示一首歌。"
               ],
@@ -39,11 +38,9 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "running",
               "files": [
                 "src/queue.ts"
-              ],
-              "assignee": "Codex"
+              ]
             }
           ]
         },
@@ -61,7 +58,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "accepted",
               "criteria": [
                 "重启后保留收藏状态。"
               ],
@@ -76,7 +72,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "assignee": "Codex",
               "files": [
                 "src/sync.ts"
               ],
@@ -101,7 +96,6 @@
               "checked": false,
               "expanded": true,
               "children": [],
-              "assignee": "Claude Code",
               "criteria": [
                 "登录成功后恢复当前账号的收藏。",
                 "切换账号时不显示上一个账号的收藏。"
@@ -141,8 +135,9 @@
         }
       ],
       "treeDirty": true,
-      "includeWorkspaceContext": false,
-      "finalPrompt": ""
+      "finalPrompt": "",
+      "language": "zh",
+      "scenario": "idea"
     }
   ],
   "templates": []

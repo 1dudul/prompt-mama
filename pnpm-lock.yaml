@@ -43,22 +43,6 @@ importers:
         specifier: ^5.8.2
         version: 5.9.3
 
-  packages/mcp:
-    dependencies:
-      '@promptree/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
-      '@types/node':
-        specifier: ^22.13.0
-        version: 22.20.8
-      esbuild:
-        specifier: ^0.25.0
-        version: 0.25.12
-      typescript:
-        specifier: ^5.8.2
-        version: 5.9.3
-
   packages/web:
     dependencies:
       '@promptree/core':

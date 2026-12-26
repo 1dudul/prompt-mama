@@ -1,36 +1,29 @@
 <script setup lang="ts">
 import {
-  ListChecks,
+  Plus,
   Folder,
   Moon,
   PanelLeft,
-  Plug,
   Settings,
-  Sparkles,
   Sun,
 } from 'lucide-vue-next';
 import { useSettings } from '@/composables/useSettings';
 import { useWorkspace } from '@/composables/useWorkspace';
-import { useSkills } from '@/composables/useSkills';
 import { useI18n } from '@/composables/useI18n';
 
 defineProps<{
   sidebarOpen: boolean;
-  issueCount: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'toggle-sidebar'): void;
   (e: 'open-settings', tab?: 'api' | 'limits' | 'general'): void;
   (e: 'open-workspace'): void;
-  (e: 'open-skills'): void;
-  (e: 'open-mcp'): void;
-  (e: 'open-workbench'): void;
+  (e: 'create'): void;
 }>();
 
 const { settings, toggleTheme, hasValidModelConfig } = useSettings();
 const { workspace } = useWorkspace();
-const { activeSkills } = useSkills();
 const { locale, toggleLocale, t } = useI18n();
 
 function shortModel(name: string): string {
@@ -74,46 +67,8 @@ function shortModel(name: string): string {
         <span class="hidden md:inline truncate">{{ workspace ? workspace.name : t('topbar.workspace') }}</span>
       </button>
 
-      <button
-        type="button"
-        class="h-7 px-2 rounded-md text-xs flex items-center gap-1 transition-colors"
-        :class="
-          activeSkills.length > 0
-            ? 'text-[var(--text-primary)] bg-[var(--bg-subtle)]'
-            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-        "
-        :title="t('topbar.skillTitle')"
-        @click="emit('open-skills')"
-      >
-        <Sparkles class="w-3 h-3 text-emerald-600 shrink-0" />
-        <span class="hidden md:inline">{{ t('topbar.skill') }}</span>
-        <span v-if="activeSkills.length" class="hidden md:inline text-[10.5px] text-[var(--text-muted)] tabular-nums">
-          {{ activeSkills.length }}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        class="h-7 px-2 rounded-md text-xs flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
-        :title="t('topbar.mcpTitle')"
-        @click="emit('open-mcp')"
-      >
-        <Plug class="w-3 h-3 text-emerald-600 shrink-0" />
-        <span class="hidden md:inline">{{ t('topbar.mcp') }}</span>
-      </button>
-
-      <button
-        type="button"
-        class="h-7 px-2 rounded-md text-xs font-medium flex items-center gap-1.5 whitespace-nowrap text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-        aria-haspopup="dialog"
-        :title="locale === 'zh' ? '任务工作台' : 'Task workbench'"
-        @click="emit('open-workbench')"
-      >
-        <ListChecks class="w-4 h-4 text-emerald-600 shrink-0" />
-        <span class="hidden min-[520px]:inline">{{ locale === 'zh' ? '工作台' : 'Workbench' }}</span>
-        <span v-if="issueCount" class="px-1.5 tabular-nums rounded bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100">
-          {{ issueCount }} {{ locale === 'zh' ? '待检查' : issueCount === 1 ? 'issue' : 'issues' }}
-        </span>
+      <button data-testid="new" class="flex items-center gap-1 text-xs px-2 py-1 rounded-md hover:bg-[var(--bg-subtle)]" @click="emit('create')">
+        <Plus class="size-4"/>{{ locale === 'zh' ? '新建' : 'New' }}
       </button>
     </div>
 

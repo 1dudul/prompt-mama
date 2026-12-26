@@ -24,7 +24,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "accepted",
               "criteria": [
                 "Importing a file twice leaves one track."
               ],
@@ -39,11 +38,9 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "running",
               "files": [
                 "src/queue.ts"
-              ],
-              "assignee": "Codex"
+              ]
             }
           ]
         },
@@ -61,7 +58,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "status": "accepted",
               "criteria": [
                 "Keep favorites across restarts."
               ],
@@ -76,7 +72,6 @@
               "checked": true,
               "expanded": true,
               "children": [],
-              "assignee": "Codex",
               "files": [
                 "src/sync.ts"
               ],
@@ -101,7 +96,6 @@
               "checked": false,
               "expanded": true,
               "children": [],
-              "assignee": "Claude Code",
               "criteria": [
                 "Restore favorites after sign-in.",
                 "Switching accounts hides the previous favorites."
@@ -141,8 +135,9 @@
         }
       ],
       "treeDirty": true,
-      "includeWorkspaceContext": false,
-      "finalPrompt": ""
+      "finalPrompt": "",
+      "language": "en",
+      "scenario": "idea"
     }
   ],
   "templates": []
