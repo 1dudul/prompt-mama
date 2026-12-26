@@ -23,6 +23,10 @@ jobs:
             target: win
           - os: macos-15
             target: mac
+            arch: arm64
+          - os: macos-15-intel
+            target: mac
+            arch: x64
           - os: ubuntu-latest
             target: linux
     runs-on: ${{ matrix.os }}
@@ -40,7 +44,15 @@ jobs:
       - run: pnpm build && pnpm test && pnpm typecheck
         shell: bash
       - name: Package desktop
-        run: pnpm --filter @promptree/desktop dist:${{ matrix.target }}
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            arch="${{ matrix.arch }}"
+            test "$(node -p process.arch)" = "$arch"
+            pnpm --filter @promptree/desktop exec electron-builder --config electron-builder.yml --mac dmg zip --"$arch" --publish never
+          else
+            pnpm --filter @promptree/desktop dist:${{ matrix.target }}
+          fi
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - name: Launch installed Windows app and portable executable
@@ -55,21 +67,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installed app failed' }
           $portable = Get-Item packages/desktop/release/*-portable.exe
           node packages/desktop/scripts/smoke.mjs $portable.FullName x64
-      - name: Launch both macOS architectures from mounted DMGs and extracted ZIPs
+      - name: Launch native macOS app from mounted DMG and extracted ZIP
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          for arch in arm64 x64; do
-            src=packages/desktop/release
-            dest=$(mktemp -d)
-            hdiutil attach -readonly -nobrowse -mountpoint "$dest" "$src"/*-mac-"$arch".dmg
-            node packages/desktop/scripts/smoke.mjs "$dest/promptree.app/Contents/MacOS/promptree" "$arch"
-            hdiutil detach "$dest"
-            dest=$(mktemp -d)
-            ditto -x -k "$src"/*-mac-"$arch".zip "$dest"
-            node packages/desktop/scripts/smoke.mjs "$dest/promptree.app/Contents/MacOS/promptree" "$arch"
-          done
+          arch="$(node -p process.arch)"
+          src=packages/desktop/release
+          dest=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$dest" "$src"/*-mac-"$arch".dmg
+          node packages/desktop/scripts/smoke.mjs "$dest/promptree.app/Contents/MacOS/promptree" "$arch"
+          hdiutil detach "$dest"
+          dest=$(mktemp -d)
+          ditto -x -k "$src"/*-mac-"$arch".zip "$dest"
+          node packages/desktop/scripts/smoke.mjs "$dest/promptree.app/Contents/MacOS/promptree" "$arch"
       - name: Launch Linux AppImage in a virtual display
         if: runner.os == 'Linux'
         run: |
@@ -77,7 +88,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node packages/desktop/scripts/smoke.mjs packages/desktop/release/*.AppImage x64
       - uses: actions/upload-artifact@v4
         with:
-          name: verified-${{ matrix.target }}
+          name: verified-${{ matrix.os }}
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
