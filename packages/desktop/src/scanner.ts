@@ -1,8 +1,10 @@
 import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 
 export interface ScannedFileSummary {
   path: string;
+  revision?: string;
   size: number;
   included: boolean;
   content?: string;
@@ -82,7 +84,8 @@ const KEY_FILE_NAMES = new Set([
 ]);
 
 const MAX_FILES = 350;
-const MAX_DEPTH = 5;
+const MAX_DEPTH = 10;
+const cache = new Map<string, { stamp: string; hash: string }>();
 const MAX_KEY_FILE_BYTES = 48 * 1024;
 const MAX_READ_FILE_BYTES = 80 * 1024;
 
@@ -124,6 +127,7 @@ export async function scanWorkspaceDirectory(
   rootPath: string
 ): Promise<ScannedWorkspaceContext> {
   const resolvedRoot = path.resolve(rootPath);
+  if (!(await fs.stat(resolvedRoot)).isDirectory()) throw new Error('Project directory missing');
   const files: ScannedFileSummary[] = [];
   const treeLines: string[] = [];
 
@@ -158,10 +162,11 @@ export async function scanWorkspaceDirectory(
 
         const fullPath = path.join(currentDir, entry.name);
         const relPath = toPosix(path.relative(resolvedRoot, fullPath));
-        let size = 0;
+        let size = 0, stamp = '';
         try {
           const stat = await fs.stat(fullPath);
           size = stat.size;
+          stamp = [stat.size, stat.mtimeMs, stat.ctimeMs, stat.ino].join('-');
         } catch {
           continue;
         }
@@ -180,7 +185,20 @@ export async function scanWorkspaceDirectory(
           }
         }
 
+        let revision = stamp;
+        if (size <= MAX_READ_FILE_BYTES) {
+          const cached = cache.get(fullPath);
+          if (cached?.stamp === stamp) revision = cached.hash;
+          else {
+            try {
+              revision = createHash('sha256').update(content ?? await fs.readFile(fullPath)).digest('hex');
+              if (cache.size > MAX_FILES * 4) cache.clear();
+              cache.set(fullPath, {stamp, hash: revision});
+            } catch { /* Metadata fallback for unreadable files. */ }
+          }
+        }
         files.push({
+          revision,
           path: relPath,
           size,
           included: content !== undefined,

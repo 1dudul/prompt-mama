@@ -77,7 +77,7 @@ async function restoreLastWorkspaceIfPossible() {
     const savedPath = localStorage.getItem(STORAGE_KEY);
     if (savedPath) {
       const ctx = await window.promptree.rescanWorkspace(savedPath);
-      if (ctx) workspace.value = ctx;
+      if (ctx && !workspace.value && savedPath === localStorage.getItem(STORAGE_KEY)) workspace.value = ctx;
     }
   } catch {
     // ignore stale path
@@ -251,6 +251,7 @@ export function useWorkspace() {
   }
 
   function clearWorkspace() {
+    void window.promptree?.forgetProject();
     workspace.value = null;
     browserFiles.clear();
     try {

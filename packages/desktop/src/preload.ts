@@ -3,6 +3,21 @@ import { contextBridge, ipcRenderer } from 'electron';
 const bridge = {
   isElectron: true,
   platform: process.platform,
+  watchProject: (root: string) => ipcRenderer.invoke('pm:project-watch', root),
+  forgetProject: () => ipcRenderer.invoke('pm:project-forget'),
+  applyEdits: (root: string, edits: unknown, revisions: unknown) => ipcRenderer.invoke('pm:apply-project-edits', root, edits, revisions),
+  runCodex: (root: string, prompt: string) => ipcRenderer.invoke('pm:codex', root, prompt),
+  stopCodex: () => ipcRenderer.send('pm:codex-stop'),
+  onProjectChange: (cb: (root: string) => void) => {
+    const fn = (_: Electron.IpcRendererEvent, root: string) => cb(root);
+    ipcRenderer.on('pm:project-change', fn);
+    return () => ipcRenderer.removeListener('pm:project-change', fn);
+  },
+  onCodexStep: (cb: (step: string) => void) => {
+    const fn = (_: Electron.IpcRendererEvent, step: string) => cb(step);
+    ipcRenderer.on('pm:codex-step', fn);
+    return () => ipcRenderer.removeListener('pm:codex-step', fn);
+  },
   pickWorkspace: () => ipcRenderer.invoke('pm:pick-workspace'),
   rescanWorkspace: (rootPath: string) =>
     ipcRenderer.invoke('pm:rescan-workspace', rootPath),

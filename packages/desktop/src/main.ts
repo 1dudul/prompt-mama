@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { registerProject, selectProject } from './project';
 import { readSafeWorkspaceFile, scanWorkspaceDirectory } from './scanner';
 import { loadLocalSkills, saveCustomSkill } from './skills';
 import {
@@ -109,6 +110,7 @@ function createMainWindow() {
   win.on('move', scheduleSave);
   win.on('close', () => saveWindowBounds(win));
 
+  win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
@@ -134,7 +136,7 @@ function registerIpcHandlers() {
       properties: ['openDirectory'],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return scanWorkspaceDirectory(result.filePaths[0]);
+    return scanWorkspaceDirectory(selectProject(result.filePaths[0]));
   });
 
   ipcMain.handle('pm:rescan-workspace', async (_event, rootPath: string) => {
@@ -280,6 +282,7 @@ function registerIpcHandlers() {
 
 app.whenReady().then(() => {
   registerIpcHandlers();
+  registerProject();
   createMainWindow();
 
   const stopWatcher = startMcpStateWatcher((externalState) => {

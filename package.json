@@ -1,6 +1,6 @@
 {
   "name": "promptree-monorepo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Visual workbench for mapping codebases, defining requirements and coordinating AI agents through MCP",
   "repository": "https://github.com/1dudul/promptree.git",
@@ -16,7 +16,7 @@
     "build:web": "pnpm --filter @promptree/web build",
     "build:desktop": "pnpm --filter @promptree/desktop build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @promptree/core test && pnpm --filter @promptree/mcp test",
+    "test": "pnpm --filter @promptree/core test && pnpm --filter @promptree/mcp test && node --test packages/desktop/scripts/project.test.cjs",
     "dist:dir": "pnpm build && pnpm --filter @promptree/desktop pack:dir",
     "dist:win": "pnpm build && pnpm --filter @promptree/desktop dist:win",
     "dist:mac": "pnpm build && pnpm --filter @promptree/desktop dist:mac",

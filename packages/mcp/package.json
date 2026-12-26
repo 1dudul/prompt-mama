@@ -1,6 +1,6 @@
 {
   "name": "@promptree/mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Local MCP (Model Context Protocol) server exposing promptree's live visual prompt tree, node prompts, and templates to Cursor, Claude Code, Codex, and Antigravity",

@@ -23,6 +23,7 @@ import {
   listExportAdapters,
   type ExportFormat,
 } from '@promptree/core';
+import FeatureEditor from './FeatureEditor.vue';
 import { useSession } from '@/composables/useSession';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
@@ -63,7 +64,7 @@ const {
 } = useSession();
 
 const { workspace } = useWorkspace();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const activeTab = ref<'node' | 'total'>(props.preferredTab ?? 'node');
 const totalSubMode = ref<'preview' | 'edit' | 'diff'>('preview');
@@ -120,6 +121,8 @@ async function submitNodeRefine() {
   await enrichNodePromptWithAi(selectedNodeInfo.value.node.id, text);
 }
 
+watch(() => selectedNodeInfo.value?.node.id, id => { if (id && activeSession.value.project) activeTab.value = 'node'; });
+
 watch(
   () => props.preferredTab,
   (tab) => {
@@ -175,7 +178,7 @@ async function handleCopyNode() {
           "
           @click="activeTab = 'node'"
         >
-          {{ t('drawer.tabNode') }}
+          {{ activeSession.project ? (locale === 'zh' ? '修改功能' : 'Edit feature') : t('drawer.tabNode') }}
         </button>
 
         <button
@@ -230,6 +233,10 @@ async function handleCopyNode() {
             </label>
           </div>
 
+          <FeatureEditor v-if="activeSession.project" :key="selectedNodeInfo.node.id" :node="selectedNodeInfo.node" :locked="readOnly" />
+
+          <component :is="activeSession.project ? 'details' : 'div'" class="space-y-2">
+          <summary v-if="activeSession.project" class="text-xs cursor-pointer text-[var(--text-secondary)]">{{ locale === 'zh' ? '编辑节点提示词' : 'Edit module prompt' }}</summary>
           <div class="space-y-1.5">
             <div class="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
               <span>{{ t('drawer.nodePromptHint') }}</span>
@@ -305,6 +312,7 @@ async function handleCopyNode() {
             </div>
           </div>
 
+          </component>
           <div v-if="selectedNodeRelations.length > 0" class="pt-1 space-y-1.5">
             <div class="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
               <Link2 class="w-3 h-3" />

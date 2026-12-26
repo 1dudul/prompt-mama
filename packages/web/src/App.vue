@@ -10,6 +10,7 @@ import SettingsModal from './components/SettingsModal.vue';
 import SkillModal from './components/SkillModal.vue';
 import McpModal from './components/McpModal.vue';
 import Workbench from './components/Workbench.vue';
+import { useProject } from './composables/useProject';
 import { useSession } from './composables/useSession';
 
 const sidebarOpen = ref(false);
@@ -24,6 +25,7 @@ const workbench = ref<'tasks' | 'issues' | 'queue' | null>(null);
 const pendingPrompt = ref(false);
 
 const { activeSession, statusToast, instantAssemblePrompt, copyFinalPrompt } = useSession();
+useProject().monitor();
 const issues = computed(() => validateTree(activeSession.value.tree, activeSession.value.relations));
 
 function openSettings(tab: 'api' | 'limits' | 'general' = 'api') {

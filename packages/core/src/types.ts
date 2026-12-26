@@ -56,6 +56,8 @@ export interface TaskEvent {
   files?: string[];
 }
 export interface FeatureNode {
+  sourceState?: 'new' | 'changed' | 'missing' | 'review';
+  sourceDescription?: string;
   decision?: Decision;
   status?: TaskStatus;
   assignee?: string;
@@ -125,6 +127,7 @@ export interface CompareRun {
 }
 
 export interface WorkspaceFileSummary {
+  revision?: string;
   path: string;
   size: number;
   included: boolean;
@@ -158,7 +161,17 @@ export interface PromptTemplate {
   exampleInput: string;
 }
 
+export interface ProjectLink {
+  root: string;
+  mode: 'local' | 'codex';
+  revisions: Record<string, string>;
+  syncedAt: number;
+  paused?: boolean;
+  changes?: string[];
+}
+
 export interface SessionRecord {
+  project?: ProjectLink;
   id: string;
   title: string;
   createdAt: number;

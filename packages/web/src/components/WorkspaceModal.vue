@@ -10,17 +10,20 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import { useProject } from '@/composables/useProject';
 import { useWorkspace } from '@/composables/useWorkspace';
 import { useI18n } from '@/composables/useI18n';
 import { useSession } from '@/composables/useSession';
 import { useSettings } from '@/composables/useSettings';
 import { sharedLlmClient } from '@/utils/transport';
 import {
+  initializeSource, mapRequest, revisions, sourceContext, type ProjectLink,
   buildLocalProjectTree, buildProjectAnalysis, isSourceFile, parseProjectAnalysis,
 } from '@promptree/core';
 
 const { locale, t } = useI18n();
 const { settings, hasValidModelConfig } = useSettings();
+const { job, stop, finish } = useProject();
 const { importProjectTree } = useSession();
 const en = computed(() => locale.value === 'en');
 
@@ -50,7 +53,7 @@ const {
 
 const fileQuery = ref('');
 const folderInputRef = ref<HTMLInputElement | null>(null);
-const mapping = ref<'local' | 'ai' | null>(null);
+const mapping = ref<'local' | 'ai' | 'codex' | null>(null);
 const mapError = ref('');
 const sourceCount = computed(() => workspace.value?.files.filter(f => isSourceFile(f.path)).length ?? 0);
 const excerptCount = computed(() => workspace.value?.files.filter(f => f.included && f.content?.trim()).length ?? 0);
@@ -62,17 +65,35 @@ watch([() => props.open, workspace], () => {
   mapError.value = '';
 });
 
-async function generateTree(mode: 'local' | 'ai') {
+async function generateTree(mode: 'local' | 'ai' | 'codex') {
   const ctx = workspace.value;
-  if (!ctx || mapping.value || isScanning.value || readingFiles.value) return;
+  if (!ctx || job.value || mapping.value || isScanning.value || readingFiles.value) return;
+  job.value = 'map';
   mapping.value = mode;
   mapError.value = '';
   controller = new AbortController();
   const signal = controller.signal;
   try {
-    let result;
-    if (mode === 'local') {
-      result = buildLocalProjectTree(await readSourceFiles(ctx, signal), locale.value);
+    let result, project: ProjectLink | undefined;
+    if (mode !== 'ai') {
+      const fresh = isElectron.value ? await window.promptree!.rescanWorkspace(ctx.rootPath) : ctx;
+      if (!fresh) throw new Error('Project unavailable');
+      const sources = await readSourceFiles(fresh,signal);
+      signal.throwIfAborted();
+      if (mode === 'codex') {
+        const paths = sources.filter(f => f.content?.trim()).map(f=>f.path);
+        signal.addEventListener('abort', stop, {once:true});
+        const response = await window.promptree!.runCodex(ctx.rootPath,mapRequest(paths,locale.value) + sourceContext(sources));
+        signal.removeEventListener('abort',stop);
+        result = parseProjectAnalysis(response,paths);
+        if (result.nodes.reduce((n,x)=>n+x.children.length,0)>10) {
+          result.nodes.forEach((node,i) => { node.expanded = i === 0; });
+        }
+      } else result = buildLocalProjectTree(sources,locale.value);
+      if (isElectron.value) {
+        initializeSource(result.nodes);
+        project = {root:ctx.rootPath,mode,revisions:revisions(fresh),syncedAt:Date.now()};
+      }
     } else {
       if (!hasValidModelConfig()) {
         throw new Error(en.value ? 'Set up a model in Settings first.' : '请先在设置里配置模型。');
@@ -92,13 +113,14 @@ async function generateTree(mode: 'local' | 'ai') {
     const goal = en.value
       ? 'Review existing behavior in ' + ctx.name + '. Verify against source files before proposing changes.'
       : '梳理 ' + ctx.name + ' 的现有功能。先对照源文件核实，再提出修改建议。';
-    importProjectTree(title, goal, result.nodes, result.relations);
+    importProjectTree(title, project ? ctx.name : goal, result.nodes, result.relations, project);
     emit('close');
   } catch (err) {
     if (!signal.aborted) mapError.value = err instanceof Error ? err.message : String(err);
   } finally {
     mapping.value = null;
     controller = undefined;
+    finish();
   }
 }
 
@@ -199,6 +221,7 @@ function handleBrowserFolderChange(e: Event) {
             </span>
           </div>
 
+          <p v-if="mapError" role="alert" class="text-xs text-rose-600 break-words">{{ mapError }}</p>
           <p v-if="scanError" class="text-xs text-rose-600">{{ scanError }}</p>
 
           <template v-if="workspace">
@@ -214,6 +237,17 @@ function handleBrowserFolderChange(e: Event) {
                 {{ tech }}
               </span>
             </div>
+
+            <section v-if="isElectron" class="rounded-xl p-4 border border-emerald-600/25 bg-emerald-500/5 space-y-2">
+              <div class="flex items-center gap-3 justify-between">
+                <h3 class="text-[13px] font-semibold">{{ en ? 'Live feature tree' : '实时功能树' }}</h3>
+                <button data-testid="codex-map" :disabled="!!job || isScanning || !!readingFiles || !sourceCount" @click="generateTree('codex')"
+                  class="flex gap-2 items-center rounded-lg text-xs px-3 h-8 bg-emerald-700 text-white disabled:opacity-50">
+                  <Sparkles class="size-3.5"/>{{ en ? 'Map with Codex' : '用 Codex 生成功能树' }} · {{ sourceCount }}
+                </button>
+              </div>
+              <p class="text-xs leading-relaxed text-[var(--text-secondary)]">{{ en ? 'Uses your signed-in Codex CLI. Sends excerpts of all detected source files, independent of the selection below. Changes trigger read-only updates and may use your quota. You can pause sync.' : '使用已登录的 Codex CLI，发送扫描到的全部源码文件节选，不受下方勾选限制。项目变化时自动只读分析，消耗 Codex 额度，可暂停。' }}</p>
+            </section>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <pre
@@ -262,18 +296,18 @@ function handleBrowserFolderChange(e: Event) {
                 {{ en ? 'Create a project map in a new session' : '从代码建树 · 新建会话' }}
               </h3>
               <div class="flex items-center flex-wrap gap-2">
-                <button type="button" class="map-action" :disabled="!!mapping || isScanning || !!readingFiles || !sourceCount" @click="generateTree('local')">
+                <button type="button" class="map-action" :disabled="!!job || isScanning || !!readingFiles || !sourceCount" @click="generateTree('local')">
                   <GitBranch class="size-3.5" />{{ en ? 'Map locally' : '本地建树' }} · {{ sourceCount }}
                 </button>
                 <p class="flex-1 min-w-[190px]">{{ en ? 'Scan all detected source files for symbols and imports on this device.' : '在本机分析扫描到的全部源文件，按目录整理符号与引用关系。' }}</p>
               </div>
               <div class="flex items-center flex-wrap gap-2">
-                <button type="button" class="map-action" :disabled="!!mapping || isScanning || !!readingFiles || !excerptCount" @click="generateTree('ai')">
+                <button type="button" class="map-action" :disabled="!!job || isScanning || !!readingFiles || !excerptCount" @click="generateTree('ai')">
                   <Sparkles class="size-3.5 text-[var(--accent-cheap)]" />{{ en ? 'Infer with AI' : 'AI 归纳' }} · {{ excerptCount }}
                 </button>
                 <p class="flex-1 min-w-[190px] break-words">{{ en ? 'Send selected excerpts and relative paths to the configured model to infer features.' : '将勾选文件的内容片段和相对路径发送给当前模型，归纳现有功能。' }}</p>
               </div>
-              <p v-if="mapError" role="alert" class="text-rose-600 break-words">{{ mapError }}</p>
+
             </section>
           </template>
 

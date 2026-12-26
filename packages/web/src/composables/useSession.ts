@@ -26,6 +26,7 @@ import {
   type FeatureNode,
   type McpSharedState,
   type NodeRelation,
+  type ProjectLink,
   type PromptTemplateId,
   type PromptVersion,
   type RelationType,
@@ -267,7 +268,8 @@ export function useSession() {
       redoMap.value = {};
       suppressNextMcpSync = true;
       variableValues.value = incoming.variableValues ?? {};
-      sessions.value = incoming.sessions.map((item) => ({ ...createBlankSession(), ...item }));
+      sessions.value = incoming.sessions.map((item) => ({ ...createBlankSession(), ...item,
+        project: sessions.value.find(s => s.id === item.id)?.project }));
       if (incoming.activeSessionId) {
         activeSessionId.value = incoming.activeSessionId;
       }
@@ -372,9 +374,9 @@ export function useSession() {
     return s;
   }
 
-  function importProjectTree(title: string, rawInput: string, tree: FeatureNode[], relations: NodeRelation[]) {
+  function importProjectTree(title: string, rawInput: string, tree: FeatureNode[], relations: NodeRelation[], project?: ProjectLink) {
     const session = createSession();
-    Object.assign(session, { title, rawInput, tree, relations, treeDirty: true });
+    Object.assign(session, { title, rawInput, tree, relations, project, treeDirty: true });
     selectedNodeId.value = tree[0]?.id ?? null;
     instantAssemblePrompt();
   }
@@ -468,7 +470,7 @@ export function useSession() {
     const payload = {
       schema: 'promptree-backup/v1',
       exportedAt: new Date().toISOString(),
-      sessions: sessions.value,
+      sessions: sessions.value.map(session => ({ ...session, project: undefined })),
       templates: savedTemplates.value,
     };
     const stamp = new Date().toISOString().slice(0, 10);
@@ -491,7 +493,7 @@ export function useSession() {
         const existingIds = new Set(sessions.value.map((s) => s.id));
         const incoming = parsed.sessions
           .filter((item) => item && typeof item.id === 'string' && !existingIds.has(item.id))
-          .map((item) => ({ ...createBlankSession(), ...item }));
+          .map((item) => ({ ...createBlankSession(), ...item, project: undefined }));
         if (incoming.length > 0) {
           sessions.value.unshift(...incoming);
           activeSessionId.value = incoming[0].id;
@@ -1268,6 +1270,10 @@ export function useSession() {
     finalPromptTokens,
     createSession,
     importProjectTree,
+    invalidateGraphHistory() {
+      delete undoMap.value[activeSession.value.id];
+      delete redoMap.value[activeSession.value.id];
+    },
     updateTask,
     selectSession,
     deleteSession,

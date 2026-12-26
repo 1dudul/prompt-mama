@@ -1,7 +1,7 @@
 // Exercise the actual distribution without touching an existing profile, API or MCP state.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -51,14 +51,14 @@ async function openApp() {
   try {
     const meta = await electron.evaluate(({app}) => ({version: app.getVersion(), packaged: app.isPackaged, arch: process.arch}));
     assert.deepEqual(meta, { version, packaged: true, arch });
-    return {page: await electron.firstWindow(), close: () => electron.close()};
+    return {page: await electron.firstWindow(), electron, close: () => electron.close()};
   } catch (err) {
     await electron.close();
     throw err;
   }
 }
 
-const {page, close} = await openApp();
+const {page, close, electron} = await openApp();
 try {
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -86,6 +86,33 @@ try {
   await page.reload();
   await open.click();
   await dialog.getByRole('heading', {name: task}).waitFor();
+  if (electron) {
+    // Replace only the native folder picker. Exercise the packaged scanner, real watcher,
+    // renderer and persisted map without a Codex account on CI runners.
+    const root = mkdtempSync(join(tmpdir(),'promptree-watch-'));
+    writeFileSync(join(root,'player.ts'),'export function play() {}');
+    await electron.evaluate(({dialog},folder) => {
+      dialog.showOpenDialog = async () => ({canceled:false,filePaths:[folder]});
+    },root);
+    await page.reload();
+    await page.locator('header button').nth(1).click();
+    await page.getByRole('button',{name:/Select Folder|选择目录/}).click();
+    await page.getByRole('button',{name:/Map locally|本地建树/}).click();
+    await page.getByTestId('sync-status').waitFor();
+    const session = () => JSON.parse(readFileSync(state)).sessions[0];
+    await until(() => session().project?.mode === 'local');
+    const initial = session().tree[0].children[0];
+    assert.match(initial.prompt,/play/);
+    await page.locator('[draggable=true]').getByText('player.ts',{exact:true}).click();
+    await page.getByTestId('feature-request').waitFor();
+    writeFileSync(join(root,'player.ts'),'export function stop() {}');
+    writeFileSync(join(root,'volume.ts'),'export function mute() {}');
+    await until(() => session().tree[0].children.some(n => n.label === 'volume.ts'));
+    const updated = session().tree[0].children.find(n => n.id === initial.id);
+    assert.match(updated.prompt,/stop/);
+    assert.equal(updated.sourceState,'changed');
+    console.log('PASS project map, node editor, external edits, new file and stable identity');
+  }
   assert.deepEqual(errors, []);
   console.log('PASS', program, 'workbench, task persistence, packaged MCP handshake, version and queue');
 } finally {

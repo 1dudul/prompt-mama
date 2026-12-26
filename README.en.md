@@ -1,16 +1,33 @@
 <p align="center"><img src="./packages/desktop/build/icon.png" width="68" alt=""></p>
 <h1 align="center">promptree</h1>
 <p align="center">
-  <strong>Turn a brief into a feature tree, build a prompt for your coding assistant, and review each task.</strong>
+  <strong>Map your code by feature. Click a node to ask Codex for a change. The tree follows your edits.</strong>
 </p>
 <p align="center">
   <a href="https://github.com/1dudul/promptree/releases/latest"><strong>Download desktop app</strong></a> ·
-  <a href="#demo">Watch the demo</a> ·
+  <a href="#live-feature-tree">Map a project</a> ·
+  <a href="#demo">Planning demo</a> ·
   <a href="./docs/examples/player-en.json">Sample project</a> ·
   <a href="./README.md">中文</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
 <p align="center">Windows · macOS · Linux &nbsp; | &nbsp; Local storage · Try it without an API key</p>
+
+## Live feature tree
+
+1. Install [Codex CLI](https://github.com/openai/codex) and check `codex login status`. In the desktop app, choose **Map an existing project → Select Folder → Map with Codex**. No separate model setup is needed in promptree.
+2. Search by feature or filename with **Ctrl / ⌘ + F**. Click a node, describe your change and choose **Send to Codex**. Review the proposed replacements and apply them, or select **Edit directly** to skip review.
+3. Edit the code from promptree or another editor. The active project checks changed files and updates the same tree. Click the file count to see affected nodes. Pause and resume from the toolbar. Reopening the session checks for missed edits.
+
+![Desktop app showing its own source tree, linked files and Codex editor in Chinese](./docs/images/live-project.png)
+
+We tested on a copy of promptree. Codex changed the backup import tooltip, and the tree picked up a reading timer added outside the app. These changes were confined to the test copy.
+
+> **Scope and privacy**　Read-only Codex CLI analysis sends excerpts of detected sources, independently of the checkbox list. Refreshes can consume quota and send changed and related excerpts, paths and feature metadata. Only open projects you can share. **Map locally** builds an offline symbol and import tree.
+>
+> Desktop scans cover up to 350 files, depth 10 and the first 80 KiB per file. promptree checks file revisions and exact matches before writing to existing linked UTF-8 sources up to 80 KiB. Inferred behavior can be incomplete. Inspect your Git diff and run your project tests.
+
+## Plan a new project
 
 Imagine building a music player. You select **Device sync** but leave **Sign in** unchecked. Before you send the prompt to Codex, Claude Code or Cursor, promptree checks the dependencies you drew and flags the missing feature.
 
@@ -39,7 +56,7 @@ Imagine building a music player. You select **Device sync** but leave **Sign in*
 | --- | --- |
 | A rough idea | Configure an OpenAI-compatible provider, Anthropic or Ollama in Settings. Describe your goal and let the model draft a feature tree. |
 | A list of requirements | Add modules in **Workbench**, drag them into place and check the ones you want to build. This works offline. |
-| An existing codebase | Open **Project** and choose **Map locally** or **Infer with AI**. Both create a new session and keep your current tree. |
+| An existing codebase | Open **Project** and choose **Map with Codex**, **Map locally** or a one-time **Infer with AI** session. Your original tree stays intact. |
 
 **Choose the scope.** Edit, copy or split nodes. Draw links to record dependencies, conflicts, data flow and synchronization. Use search, undo, redo and reusable templates on the canvas. Lock confirmed requirements, exclude features, defer decisions or allow AI edits. Release a protected decision before changing its branch.
 

@@ -9,4 +9,5 @@ export * from './export.js';
 export * from './skills.js';
 export * from './llm-client.js';
 export * from './reverse.js';
+export * from './project.js';
 export * from './graph.js';

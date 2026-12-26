@@ -23,7 +23,8 @@ import {
   Undo2,
   X,
 } from 'lucide-vue-next';
-import { allNodes, getRelationLabel, type RelationType } from '@promptree/core';
+import { allNodes, nodePath, getRelationLabel, type RelationType } from '@promptree/core';
+import ProjectBar from './ProjectBar.vue';
 import { useSession } from '@/composables/useSession';
 import { useVoiceInput } from '@/composables/useVoiceInput';
 import {
@@ -125,6 +126,10 @@ import { useI18n } from '@/composables/useI18n';
 const { hasValidModelConfig } = useSettings();
 const { t, locale } = useI18n();
 
+function sourceBadge(id:string) {
+  const state = taskById.value.get(id)?.sourceState;
+  return state && (locale.value === 'zh' ? {new:'新增', changed:'变更',missing:'可能移除',review:'待核对'} : {new:'New',changed:'Changed',missing:'Missing?',review:'Review'})[state];
+}
 const taskById = computed(() => new Map(allNodes(activeSession.value.tree).map(n => [n.id, n])));
 const acceptedCount = computed(() => [...taskById.value.values()].filter(n => n.checked && n.status === 'accepted').length);
 const taskLabels = computed(() => locale.value === 'zh'
@@ -215,12 +220,16 @@ const linkingFromLabel = computed(() => {
 const searchMatches = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
   if (!q) return [];
-  return layout.value.nodes.filter(
-    (n) =>
-      !n.isRoot &&
-      (n.label.toLowerCase().includes(q) || (n.prompt ?? '').toLowerCase().includes(q))
+  return allNodes(displayedTree.value).filter(n =>
+    n.label.toLowerCase().includes(q) || n.prompt?.toLowerCase().includes(q) || n.files?.some(p => p.toLowerCase().includes(q))
   );
 });
+
+function showMatch(id: string) {
+  for (const n of nodePath(displayedTree.value,id).slice(0,-1)) n.expanded = true;
+  const item = layout.value.nodes.find(n=>n.id === id);
+  if (item) focusOnNode(item);
+}
 
 const searchMatchIds = computed(() => new Set(searchMatches.value.map((n) => n.id)));
 
@@ -252,14 +261,14 @@ function closeNodeSearch() {
 function jumpNextSearchMatch() {
   if (searchMatches.value.length === 0) return;
   const idx = searchIndex.value % searchMatches.value.length;
-  focusOnNode(searchMatches.value[idx]);
+  showMatch(searchMatches.value[idx].id);
   searchIndex.value = (idx + 1) % searchMatches.value.length;
 }
 
 watch(searchQuery, () => {
   searchIndex.value = 0;
   if (searchMatches.value.length > 0) {
-    focusOnNode(searchMatches.value[0]);
+    showMatch(searchMatches.value[0].id);
   }
 });
 
@@ -330,7 +339,7 @@ function fitToView() {
   const usableW = Math.max(280, vw - 48);
   const usableH = Math.max(220, vh - topSafe - bottomSafe);
 
-  const fitScale = Math.min(1, Math.max(0.42, Math.min(usableW / tw, usableH / th)));
+  const fitScale = Math.min(1, Math.max(activeSession.value.project ? 0.65 : 0.42, Math.min(usableW / tw, usableH / th)));
   scale.value = Number(fitScale.toFixed(2));
   panX.value = Math.round((vw - tw * scale.value) / 2);
   panY.value = Math.round(topSafe + (usableH - th * scale.value) / 2);
@@ -396,6 +405,8 @@ watch(
     }
   }
 );
+
+watch(() => activeSession.value.id, () => { closeNodeSearch(); nextTick(fitToView); });
 
 onMounted(async () => {
   window.addEventListener('keydown', handleCanvasKeydown);
@@ -474,6 +485,11 @@ function handleHeroKeydown(e: KeyboardEvent) {
   }
 }
 
+function toggleBranch(id:string) {
+  toggleNodeExpand(id);
+  if (activeSession.value.project) nextTick(fitToView);
+}
+
 function handleCardClick(node: PositionedNode) {
   if (linkingFromId.value) {
     if (linkingFromId.value !== node.id) {
@@ -482,6 +498,7 @@ function handleCardClick(node: PositionedNode) {
     cancelLinking();
     return;
   }
+  if (activeSession.value.project && node.hasChildren && !node.expanded) toggleBranch(node.id);
   selectNode(node.id);
   emit('inspect-node', node.id);
 }
@@ -661,8 +678,8 @@ async function submitRefine() {
 
     <!-- INTERACTIVE VISUAL TREE DIAGRAM CANVAS -->
     <template v-else>
-      <!-- Top floating idea bar -->
-      <div
+      <ProjectBar v-if="activeSession.project" @focus="id => { showMatch(id); emit('inspect-node',id); }" @open="emit('open-workspace')" />
+      <div v-else
         data-node-interactive="true"
         class="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-[0_2px_12px_rgba(0,0,0,0.04)] max-w-[520px] w-[calc(100%-24px)]"
       >
@@ -918,7 +935,8 @@ async function submitRefine() {
             <button type="button" class="min-w-0 text-left" @click.stop="emit('open-workbench')">
               <span class="block text-[13.5px] font-semibold truncate">{{ node.label }}</span>
               <span class="block text-[10px] tabular-nums truncate">
-                {{ taskLabels.accepted }} {{ acceptedCount }}/{{ treeCounts.checked }}
+                <template v-if="activeSession.project">{{ taskById.size }} {{ locale === 'zh' ? '个节点' : 'nodes' }}</template>
+                <template v-else>{{ taskLabels.accepted }} {{ acceptedCount }}/{{ treeCounts.checked }}</template>
               </span>
             </button>
             <button
@@ -1002,7 +1020,10 @@ async function submitRefine() {
                     {{ node.label }}
                   </span>
                   <span
-                    v-if="taskBadge(node.id)"
+                    v-if="taskById.get(node.id)?.sourceState" class="text-[10px] shrink-0 font-medium text-emerald-600 dark:text-emerald-400"
+                  >{{ sourceBadge(node.id) }}</span>
+                  <span
+                    v-else-if="taskBadge(node.id)"
                     class="shrink-0 text-[10px] font-medium"
                     :class="taskById.get(node.id)?.status === 'blocked' || taskById.get(node.id)?.status === 'review'
                       ? 'text-amber-800 dark:text-amber-300' : 'text-[var(--text-secondary)]'"
@@ -1023,7 +1044,7 @@ async function submitRefine() {
               type="button"
               class="absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 h-5 min-w-[20px] px-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[10px] font-mono text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:text-[var(--text-primary)] flex items-center justify-center shadow-sm"
               :title="node.expanded ? '收起子分支' : '展开子分支'"
-              @click.stop="toggleNodeExpand(node.id)"
+              @click.stop="toggleBranch(node.id)"
             >
               {{ node.expanded ? '−' : node.childCount }}
             </button>
@@ -1221,8 +1242,10 @@ async function submitRefine() {
           </button>
         </div>
 
-        <!-- Center: Quick AI branch input -->
-        <div
+        <button v-if="activeSession.project" class="pointer-events-auto hidden lg:flex gap-2 items-center text-xs bg-[var(--bg-surface)] rounded-xl border border-[var(--border-hairline)] px-3 h-9" @click="openNodeSearch">
+          <Search class="size-3.5"/>{{ locale === 'zh' ? '搜索功能或文件' : 'Find feature or file' }}
+        </button>
+        <div v-else
           class="pointer-events-auto hidden md:flex items-center gap-1.5 pl-3 pr-1.5 h-9 flex-1 min-w-[240px] max-w-[360px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-sm focus-within:border-[var(--border-strong)]"
         >
           <input
