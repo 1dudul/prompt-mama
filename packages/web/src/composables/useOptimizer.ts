@@ -6,6 +6,8 @@ import {
   optimizationMessages,
   parseOptimization,
   protectedPath,
+  revisionWarnings,
+  sectionContext,
   sourceContext,
   type Action,
   type FeatureNode,
@@ -18,12 +20,15 @@ import { useWorkspace } from './useWorkspace';
 import { useSession } from './useSession';
 import { useSettings } from './useSettings';
 
-interface Proposal {
+export interface Proposal {
   id?: string;
   label: string;
   original: string;
   before: Review;
   after: Review;
+  warnings: string[];
+  verified?: boolean;
+  reason?: string;
 }
 
 export function useOptimizer(needApi: () => void) {
@@ -32,6 +37,7 @@ export function useOptimizer(needApi: () => void) {
     activeSession: session,
     currentPrompt,
     pushUndoSnapshot,
+    committedNodes,
     saveVersion,
     isDecomposing,
     expandingNodeId,
@@ -39,7 +45,8 @@ export function useOptimizer(needApi: () => void) {
   } = useSession();
   const { workspace, readSourceFiles } = useWorkspace();
   const en = computed(() => settings.locale === 'en');
-  const strategy = ref<Strategy>('structured');
+  const defaultStrategy = (): Strategy => session.value.scenario === 'rewrite' ? 'polish' : 'structured';
+  const strategy = ref<Strategy>(defaultStrategy());
   const instruction = ref('');
   const proposals = ref<Proposal[]>([]);
   const progress = ref('');
@@ -64,8 +71,9 @@ export function useOptimizer(needApi: () => void) {
     cancel();
     proposals.value = [];
     failure.value = instruction.value = '';
+    strategy.value = defaultStrategy();
   }
-  watch(() => session.value.id, reset);
+  watch(() => [session.value.id, session.value.scenario] as const, reset);
   onUnmounted(cancel);
 
   // References and edits are scoped to the current draft. A rescan or a user edit invalidates pending changes.
@@ -78,7 +86,50 @@ export function useOptimizer(needApi: () => void) {
       currentPrompt.value,
     ])
   );
-  let baseline = '';
+  const baseline = ref('');
+  const proposalDestination = ref('');
+  const stale = computed(() => baseline.value !== revision.value || proposalDestination.value !== settings.modelRevision);
+  async function evaluate(input: OptimizationInput, model: typeof settings.model, signal: AbortSignal) {
+    const raw = await sharedLlmClient.stream(model, optimizationMessages(input), {
+      signal, jsonObject: true, onChunk: () => {},
+    });
+    signal.throwIfAborted();
+    return parseOptimization(raw, input, model.model);
+  }
+  async function rescore(item: Proposal) {
+    if (disabled.value || !proposals.value.includes(item)) return;
+    if (!hasValidModelConfig()) return needApi();
+    const model = { ...settings.model };
+    const language = settings.locale;
+    controller = new AbortController();
+    const { signal } = controller;
+    failure.value = '';
+    const check = () => {
+      signal.throwIfAborted();
+      if (stale.value)
+        throw Error(en.value ? 'Draft or model changed. Try again.' : '内容或模型已变化，请重新生成。');
+    };
+    try {
+      const results: Review[] = [];
+      for (const text of [item.before.text, item.after.text]) {
+        check();
+        progress.value = (en.value ? 'Separate review ' : '单独复评 ') + (results.length + 1) + ' / 2';
+        // The two requests share only the rubric. Neither sees the other draft or its score.
+        const { before } = await evaluate({ action: 'score', text, language, strategy: 'structured' }, model, signal);
+        check();
+        results.push(before);
+      }
+      [item.before, item.after] = results;
+      item.verified = true;
+      const target = item.id ? nodes.value.find(n => n.id === item.id) : session.value;
+      if (target && item.original === item.before.text) target.quality = item.before;
+    } catch (err) {
+      if (!signal.aborted) failure.value = (err as Error).message;
+    } finally {
+      progress.value = '';
+      controller = undefined;
+    }
+  }
   async function run(action: Action, targets: (FeatureNode | undefined)[]) {
     if (!targets.length || disabled.value) return;
     if (!hasValidModelConfig()) return needApi();
@@ -90,17 +141,18 @@ export function useOptimizer(needApi: () => void) {
     const s = session.value;
     const model = { ...settings.model };
     const destination = settings.modelRevision;
+    proposalDestination.value = destination;
     const language = settings.locale;
     const style = strategy.value;
     const hint = instruction.value.trim();
     proposals.value = [];
     failure.value = '';
-    baseline = revision.value;
+    baseline.value = revision.value;
     controller = new AbortController();
     const { signal } = controller;
     const verify = () => {
       signal.throwIfAborted();
-      if (revision.value !== baseline || destination !== settings.modelRevision) {
+      if (revision.value !== baseline.value || destination !== settings.modelRevision) {
         throw Error(en.value ? 'Draft or model changed. Try again.' : '内容或模型已变化，请重新生成。');
       }
     };
@@ -112,7 +164,6 @@ export function useOptimizer(needApi: () => void) {
         if (!text.trim()) throw Error(en.value ? 'Enter a prompt first.' : '请先输入提示词。');
         const label = node?.label ?? (en.value ? 'Final prompt' : '完整提示词');
         progress.value = i + 1 + ' / ' + targets.length + ' · ' + label;
-        const prior = (node ?? s).quality;
         const context: Record<string, unknown> = {
           section: node?.label,
           path: node && nodePath(s.tree, node.id).map((n) => n.label),
@@ -120,7 +171,9 @@ export function useOptimizer(needApi: () => void) {
           adjacent: node ? node.children.filter((c) => c.checked).map((c) => c.label) : undefined,
           checks: node?.criteria,
           files: node?.files,
-          feedback: prior?.text === text ? prior.advice : undefined,
+          otherSections: node && s.scenario === 'rewrite' && eligible.value.length > 1
+            ? sectionContext(eligible.value.filter(n => n.id !== node.id).map(n => n.prompt))
+            : undefined,
         };
         if (action === 'change' && node) {
           context.feature = editRequest(s, node.id, text, language);
@@ -141,18 +194,19 @@ export function useOptimizer(needApi: () => void) {
           text,
           language,
           strategy: style,
-          instruction: hint,
+          instruction: action === 'score' ? undefined : hint,
           context,
         };
-        const raw = await sharedLlmClient.stream(model, optimizationMessages(input), {
-          signal,
-          onChunk: () => {},
-        });
+        const { before, after, reason } = await evaluate(input, model, signal);
         verify();
-        const { before, after } = parseOptimization(raw, input, model.model);
         if (action !== 'change') (node ?? s).quality = before;
-        if (after) proposals.value.push({ id: node?.id, original, label, before, after });
+        if (after && after.text !== text.trim()) {
+          proposals.value.push({ id: node?.id, original, label, before, after, reason,
+            warnings: revisionWarnings(text, after.text) });
+        }
       }
+      if (action === 'optimize' && !proposals.value.length)
+        notify(en.value ? 'No changes suggested' : '模型未建议修改，原文已保留');
       if (action === 'score') notify(en.value ? 'Evaluation complete' : '评分完成');
     } catch (err) {
       if (!signal.aborted) failure.value = (err as Error).message;
@@ -166,7 +220,8 @@ export function useOptimizer(needApi: () => void) {
   }
   function accept(items: Proposal[]) {
     if (disabled.value || !items.length) return;
-    if (baseline !== revision.value) {
+    if (items.length > 1 && items.some(p => p.warnings.length)) return;
+    if (baseline.value !== revision.value) {
       failure.value = en.value ? 'Draft changed. Request fresh suggestions.' : '原稿已变化，请重新优化。';
       return;
     }
@@ -201,7 +256,8 @@ export function useOptimizer(needApi: () => void) {
       }
       dismiss(p);
     }
-    baseline = revision.value;
+    if(items.some(p=>p.id)) committedNodes();
+    baseline.value = revision.value;
     failure.value = '';
     notify(en.value ? 'Revision applied' : '已采用优化结果');
   }
@@ -210,10 +266,12 @@ export function useOptimizer(needApi: () => void) {
     instruction,
     eligible,
     proposals,
+    stale,
     progress,
     failure,
     disabled,
     run,
+    rescore,
     cancel,
     accept,
     dismiss,

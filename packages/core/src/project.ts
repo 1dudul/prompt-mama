@@ -61,10 +61,13 @@ export function editRequest(session: SessionRecord, id: string, request: string,
   if (!node || !request.trim() || protectedPath(session.tree,id)) throw new Error('Invalid or protected feature');
   const files = [...new Set(allNodes([node]).flatMap(n => n.files ?? []))];
   const related = impactOf(session.tree,session.relations,id).map(n => n.label);
-  return 'Write a standalone modification prompt, never implement the change. Include goal, existing behavior, exact linked files, compatibility constraints and observable acceptance checks. Use only supplied evidence. Write in ' +
-    (locale === 'en' ? 'English' : 'Simplified Chinese') + '. Feature metadata: '+
-    JSON.stringify({feature:path.map(n=>n.label),behavior:node.sourceDescription ?? node.prompt,criteria:node.criteria,files,related}) +
-    '\nUser request:\n' + request.trim();
+  return JSON.stringify({
+    language: locale === 'en' ? 'English' : 'Simplified Chinese',
+    feature: path.map(n => n.label),
+    behavior: node.sourceDescription ?? node.prompt,
+    criteria: node.criteria,
+    files, related, request: request.trim(),
+  });
 }
 
 // Keep inferred behavior separate from manually edited instructions and review decisions.

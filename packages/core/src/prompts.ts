@@ -59,8 +59,10 @@ type Options = {
   rewrite?: boolean;
 };
 function treeMessages(params: Options, task: string, data: object, expand = false): ChatMessage[] {
-  const node =
-    '{"label":"short label","prompt":"complete, reusable section text","checked":true,"children":[]}';
+  const idea = !params.rewrite && !expand;
+  const node = idea
+    ? '{"id":"n1","label":"module","prompt":"neutral reusable fragment","checked":true,"clarification":{"question":"specific unresolved decision?","options":["A","B"],"multiple":false},"children":[]}'
+    : '{"label":"short label","prompt":"complete, reusable section text","checked":true,"children":[]}';
   const format = expand ? '{"children":[' + node + ']}' : '{"nodes":[' + node + '],"relations":[]}';
   return [
     {
@@ -70,9 +72,16 @@ function treeMessages(params: Options, task: string, data: object, expand = fals
         params.rewrite
           ? 'Split the supplied prompt by semantic sections in original order. Keep every constraint, example, literal, formatting rule and {{variable}} verbatim in the relevant section. Do not add new requirements. Keep the original language.'
           : 'Turn the idea into editable modules with concrete sub-requirements and testable results. Keep unrequested options unchecked. Do not force software conventions on nontechnical writing.',
-        'Every parent and leaf needs a usable prompt fragment. Keep parent text distinct from child details. Preserve all {{variables}}. Children use the same shape recursively. Optional relations use from/to labels and type depends, dataflow, conflict or sync.',
+        params.rewrite && !expand && !('tree' in data)
+          ? 'Return a flat list of non-overlapping exact slices of the input. Prefer one node per existing paragraph. Each prompt must be copied verbatim. Every character belongs to one section only. All nodes checked, children empty. Do not summarize, expand or repeat.'
+          : 'Every parent and leaf needs a usable prompt fragment. Keep parent text distinct from child details. Preserve all {{variables}}. Children use the same shape recursively. Relations use fromId and toId.',
+        ...(!params.rewrite && !expand ? [
+          'The canvas already supplies the central title. Return separate modules as top-level nodes, never wrap them in a single project node. Use multiple branches and concrete children for multi-part requests. Give every node a unique short id. When related branches interact, include explicit cross-links between their most specific child nodes, not their parents. Use {"fromId":"n1","toId":"n2","type":"depends","label":"brief reason"}. A depends on B, dataflow runs from producer to consumer, sync and conflict are symmetric. Do not duplicate hierarchy edges or invent unrelated links.',
+          'Each explicitly undecided item MUST be a separate node with a clarification and 2–4 realistic options, never prose saying TBD. For implicit important gaps, attach 1 to 3 clarification objects TOTAL, each on the most relevant node as "clarification":{"question":"one specific question","options":["choice A","choice B"],"multiple":false}. Keep the prompt usable and neutral until answered. Never choose an unstated option or repeat a question in the prompt. Omit clarification on all other nodes. No questions if the request is already precise. Use the label language for questions and options.',
+        ] : []),
         params.language === 'en' ? 'Use English labels.' : '使用简体中文标签，按输入语言撰写提示词。',
         formatLimitsBlock(params.limits),
+        idea ? 'The example shows ONE branch with a pending choice. Include only real questions, and populate relations for interacting nodes.' : '',
         'Respond with ' +
           (expand ? CHILDREN_JSON_DELIMITER : TREE_JSON_DELIMITER) +
           ' then JSON only: ' +

@@ -1,5 +1,11 @@
 import type { FeatureNode, NodeRelation, TreeDecomposeResult } from './types.js';
 
+export function relationKey(from: string, to: string, type: string) {
+  const ends = [from, to];
+  if (type === 'sync' || type === 'conflict') ends.sort();
+  return JSON.stringify([type, ...ends]);
+}
+
 export function allNodes(tree: FeatureNode[]): FeatureNode[] {
   return tree.flatMap(n => [n, ...allNodes(n.children)]);
 }
@@ -112,6 +118,10 @@ export function reconcileTree(tree: FeatureNode[], relations: NodeRelation[], re
       const children = merge(prev?.children ?? [], n.children);
       const node: FeatureNode = {...prev, ...n, id, children, criteria: prev?.criteria ?? n.criteria,
         checked: n.checked || children.some(c => c.checked)};
+      if (prev?.clarification?.status === 'answered') {
+        node.clarification = prev.clarification;
+        node.prompt = prev.prompt;
+      }
       if (prev && (prev.prompt !== n.prompt || prev.label !== n.label)) {
         node.originalPrompt ??= prev.prompt;
       }
@@ -130,12 +140,13 @@ export function reconcileTree(tree: FeatureNode[], relations: NodeRelation[], re
   const ids = new Set(allNodes(nodes).map(n => n.id));
   const links = new Map<string,NodeRelation>();
   const add = (r: NodeRelation) => {
-    if (r.fromId !== r.toId && ids.has(r.fromId) && ids.has(r.toId)) links.set([r.fromId,r.toId,r.type].join('/'), r);
+    if (r.fromId !== r.toId && ids.has(r.fromId) && ids.has(r.toId)) links.set(relationKey(r.fromId,r.toId,r.type), r);
   };
   for (const r of result.relations) {
-    const fromId = remap.get(r.fromId) ?? r.fromId, toId = remap.get(r.toId) ?? r.toId;
+    const fromId = remap.get(r.fromId), toId = remap.get(r.toId);
+    if (!fromId || !toId) continue;
     if (!reserved.has(fromId) && !reserved.has(toId)) add({...r,fromId,toId});
   }
-  for (const r of relations) if (reserved.has(r.fromId) || reserved.has(r.toId)) add(r);
+  for (const r of relations) add(r);
   return { nodes, relations: [...links.values()], thinking: result.thinking };
 }

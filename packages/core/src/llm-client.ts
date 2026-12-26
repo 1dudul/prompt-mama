@@ -72,7 +72,8 @@ export function createBrowserFetchTransport(): LlmTransport {
 function buildProviderRequest(
   config: ModelConfig,
   messages: ChatMessage[],
-  stream: boolean
+  stream: boolean,
+  jsonObject = false
 ): HttpProxyRequest {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
 
@@ -122,6 +123,11 @@ function buildProviderRequest(
     body: JSON.stringify({
       model: config.model.trim(),
       messages,
+      // Tree streams start with a delimiter. Only JSON-only calls opt in.
+      response_format:
+        jsonObject && /^https:\/\/api\.deepseek\.com(\/v1)?$/i.test(baseUrl)
+          ? { type: 'json_object' }
+          : undefined,
       temperature: config.temperature,
       max_tokens: config.maxTokens || 16384,
       stream,
@@ -207,7 +213,7 @@ export class LlmClient {
     messages: ChatMessage[],
     handlers: StreamHandlers
   ): Promise<string> {
-    const req = buildProviderRequest(config, messages, true);
+    const req = buildProviderRequest(config, messages, true, handlers.jsonObject);
     let fullText = '';
 
     try {

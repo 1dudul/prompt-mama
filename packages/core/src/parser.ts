@@ -1,4 +1,4 @@
-import { allNodes, validateTree } from './graph.js';
+import { allNodes, relationKey, validateTree } from './graph.js';
 import type { SessionRecord } from './types.js';
 import type {
   FeatureNode,
@@ -7,6 +7,16 @@ import type {
   RelationType,
   TreeDecomposeResult,
 } from './types.js';
+
+export function readClarification(value: unknown): FeatureNode['clarification'] {
+  if (!value || typeof value !== 'object') return;
+  const data = value as Record<string, unknown>;
+  if (typeof data.question !== 'string' || !data.question.trim()) return;
+  const options = Array.isArray(data.options) ? data.options.filter((v): v is string =>
+    typeof v === 'string' && !!v.trim()).map(v => v.trim().slice(0, 80)) : [];
+  return { question: data.question.trim().slice(0, 240), options: [...new Set(options)].slice(0, 6),
+    multiple: data.multiple === true, status: 'pending' };
+}
 
 export const THINKING_DELIMITER = '<<<THINKING>>>';
 export const TREE_JSON_DELIMITER = '<<<TREE_JSON>>>';
@@ -112,6 +122,7 @@ export function normalizeFeatureNodes(rawList: unknown[], depth = 0): FeatureNod
         note,
         prompt,
         checked: checked || children.some(c => c.checked),
+        clarification: readClarification(o.clarification),
         criteria: Array.isArray(o.criteria) ? o.criteria.filter((v): v is string => typeof v === 'string' && !!v.trim()).slice(0, 20) : undefined,
         expanded: depth < 2,
         children,
@@ -137,14 +148,18 @@ function flattenNodeLookup(nodes: FeatureNode[]): {
 } {
   const byId = new Map<string, FeatureNode>();
   const byLabel = new Map<string, FeatureNode>();
+  const ambiguous = new Set<string>();
   const walk = (list: FeatureNode[]) => {
     for (const n of list) {
       byId.set(n.id, n);
-      byLabel.set(n.label.trim().toLowerCase(), n);
+      const label = n.label.trim().toLowerCase();
+      if (byLabel.has(label)) ambiguous.add(label);
+      else byLabel.set(label, n);
       if (n.children.length > 0) walk(n.children);
     }
   };
   walk(nodes);
+  for (const label of ambiguous) byLabel.delete(label);
   return { byId, byLabel };
 }
 
@@ -190,7 +205,7 @@ export function normalizeRelations(
     if (!fromNode || !toNode || fromNode.id === toNode.id) continue;
 
     const type = normalizeRelationType(o.type ?? o.relation ?? o.kind);
-    const dedupeKey = `${fromNode.id}->${toNode.id}:${type}`;
+    const dedupeKey = relationKey(fromNode.id, toNode.id, type);
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
@@ -257,10 +272,19 @@ export function parseTreeDecomposeOutput(fullText: string): TreeDecomposeResult 
     (obj && Array.isArray(obj.tree) && obj.tree) ||
     [];
   const nodes = normalizeFeatureNodes(rawNodes);
+  let questions = 0;
+  for (const n of allNodes(nodes)) if (n.clarification && ++questions > 3) delete n.clarification;
   const rawRelations =
     (obj && Array.isArray(obj.relations) && obj.relations) ||
     (obj && Array.isArray(obj.edges) && obj.edges) ||
     [];
+  const flat = allNodes(nodes);
+  const seen = new Set<string>(), ambiguous = new Set(['__root__']);
+  for (const n of flat) {
+    if (seen.has(n.id)) ambiguous.add(n.id);
+    seen.add(n.id);
+  }
+  for (const n of flat) if (ambiguous.has(n.id)) n.id = createNodeId();
   const relations = normalizeRelations(rawRelations, nodes);
 
   if (!thinking && obj && typeof obj.thinking === 'string') {
@@ -330,7 +354,7 @@ export function serializeTreeToOutline(
 
     const mark = options.onlyChecked ? '-' : node.checked ? '- [x]' : '- [ ]';
     const detailText = node.prompt?.trim()
-      ? `\n${indent}  > ${node.prompt.trim().replace(/\n+/g, ' ')}`
+      ? `\n${indent}  > ${node.prompt.trim().replace(/\n/g, `\n${indent}  > `)}`
       : node.note
         ? `（${node.note}）`
         : '';
@@ -491,6 +515,9 @@ export function findNodePath(
 export function decisionConstraints(tree: FeatureNode[], relations: NodeRelation[]) {
   const lines: string[] = [];
   for (const node of allNodes(tree)) {
+    if (node.checked && node.clarification?.status === 'answered' && node.clarification.answer) {
+      lines.push('- 已确认 ' + node.clarification.question + ' ' + node.clarification.answer);
+    }
     if (node.decision === 'excluded') lines.push('- 明确排除，不得实现：' + node.label);
     if (node.decision === 'undecided') lines.push('- 尚待用户确认，暂不执行：' + node.label);
     if (node.decision === 'locked') lines.push('- 已锁定，严格保留：' + node.label + ' — ' + node.prompt);
@@ -500,6 +527,26 @@ export function decisionConstraints(tree: FeatureNode[], relations: NodeRelation
     lines.push('- 请暂停相关模块并确认' + names[issue.type] + '：' + issue.from.label + ' → ' + issue.to.label);
   }
   return lines.length ? '\n\n# 用户决策与待解决问题（优先于原始目标）\n' + lines.join('\n') : '';
+}
+
+// A semantic split must not silently paraphrase or duplicate the original.
+export function preservesSections(raw: string, nodes: FeatureNode[]): boolean {
+  let remaining = raw.trim();
+  for (const node of allNodes(nodes)) {
+    const part = node.prompt.trim();
+    if (!node.checked || !part || !remaining.startsWith(part)) return false;
+    remaining = remaining.slice(part.length).trimStart();
+  }
+  return !remaining;
+}
+
+export function splitSections(raw: string): FeatureNode[] {
+  return raw.split(/\n\s*\n|\n(?=#{1,5} )/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(prompt => ({
+      id: createNodeId(), label: prompt.slice(0, 28), prompt, checked: true, expanded: true, children: [],
+    }));
 }
 
 export function previewPrompt(session: SessionRecord): string {

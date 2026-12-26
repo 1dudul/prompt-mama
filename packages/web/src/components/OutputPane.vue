@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import {
+  Columns2,
   ArrowUp,
   ArrowDown,
   Copy,
@@ -24,7 +25,8 @@ import {
 } from '@promptree/core';
 import { useI18n } from '@/composables/useI18n';
 import { useSession } from '@/composables/useSession';
-import { useOptimizer } from '@/composables/useOptimizer';
+import TrialDialog from './TrialDialog.vue';
+import { useOptimizer, type Proposal } from '@/composables/useOptimizer';
 import { useWorkspace } from '@/composables/useWorkspace';
 const props = defineProps<{ preferredTab: 'node' | 'total' }>();
 const emit = defineEmits<{ close: []; 'need-api': []; tab: [value: 'node' | 'total'] }>();
@@ -40,6 +42,7 @@ const {
   detectedVariables,
   variableValues,
   updateNodePrompt,
+  committedNodes,
   pushUndoSnapshot,
   saveVersion,
   switchVersion,
@@ -56,10 +59,12 @@ const {
   instruction,
   eligible,
   proposals,
+  stale,
   progress,
   failure,
   disabled,
   run,
+  rescore,
   cancel,
   accept,
   dismiss,
@@ -92,6 +97,7 @@ const summary = computed(() =>
     .sort((a, b) => a.total - b.total)
 );
 const policies: [Strategy, string, string][] = [
+  ['polish', '深度润色', 'Polish'],
   ['structured', '结构化', 'Structured'],
   ['precise', '补齐边界', 'Clarify'],
   ['concise', '精简', 'Concise'],
@@ -99,6 +105,14 @@ const policies: [Strategy, string, string][] = [
   ['user', '用户提示词', 'User prompt'],
 ];
 const issues = computed(() => validateTree(s.value.tree, s.value.relations));
+const trial = ref<Proposal>();
+function decide(useRevision: boolean) {
+  const item = trial.value;
+  if (!item || disabled.value || stale.value) return;
+  if (useRevision) accept([item]);
+  else dismiss(item);
+  trial.value = undefined;
+}
 const compareId = ref('');
 const comparison = computed(() => {
   const versions = [...s.value.versions].reverse();
@@ -122,8 +136,17 @@ watch([() => node.value?.id, () => props.preferredTab], () => {
   editing.value = false;
   body.value?.scrollTo(0, 0);
 });
+let previousText: {id:string; label:string; prompt:string} | undefined;
+function startTyping(){
+  const n=node.value;
+  previousText=n?{id:n.id,label:n.label,prompt:n.prompt}:undefined;
+}
+function finishTyping(){
+  if(previousText && node.value?.id===previousText.id) committedNodes(previousText);
+  previousText=undefined;
+}
 function edit(value: string) {
-  if (node.value) updateNodePrompt(node.value.id, value);
+  if (node.value) updateNodePrompt(node.value.id, value, false);
   else draft.value = value;
 }
 function saveDraft() {
@@ -275,7 +298,7 @@ function revert() {
             </button>
           </div>
           <textarea
-            data-testid="section-text"
+            data-testid="section-text" :key="node.id" @focus="startTyping" @change="finishTyping"
             :value="node.prompt"
             :disabled="locked"
             rows="5"
@@ -382,6 +405,12 @@ function revert() {
             <option v-for="[key, cn, us] in policies" :key="key" :value="key">{{ en ? us : cn }}</option>
           </select>
         </div>
+        <p v-if="strategy === 'polish'" class="muted">
+          {{ en ? 'Clarify the task and how to check the result. Keep the original voice and constraints.' : '保留原有语气与限制，补清任务目标和判断结果好坏的标准。' }}
+        </p>
+        <p v-if="s.scenario === 'rewrite' && eligible.length > 1" class="muted">
+          {{ en ? 'Section requests include context from other selected, editable sections.' : '逐段处理和单段请求会附带其他已选、可编辑段落的上下文。' }}
+        </p>
         <input
           v-model="instruction"
           data-testid="hint"
@@ -438,7 +467,7 @@ function revert() {
         <template v-if="review">
           <div class="bar">
             <strong data-testid="rating" class="text-base tabular-nums">{{ review.total }} / 100</strong
-            ><span class="muted">{{ review.model }} · {{ en ? 'Model estimate' : '模型估分' }}</span>
+            ><span class="muted">{{ review.model }} · {{ review.source === 'score' ? (en ? 'Separate score' : '单独评分') : (en ? 'Model estimate' : '模型估分') }}</span>
           </div>
           <div
             v-for="[id, cn, us] in rubric"
@@ -468,7 +497,7 @@ function revert() {
           <h2>{{ en ? 'Proposed revisions' : '待采用建议' }} · {{ proposals.length }}</h2>
           <button
             class="ml-auto"
-            v-if="proposals.length > 1"
+            v-if="proposals.length > 1 && !proposals.some(p => p.warnings.length)"
             :disabled="disabled"
             data-testid="accept-all"
             @click="accept(proposals)"
@@ -478,9 +507,17 @@ function revert() {
         </div>
         <article v-for="p in proposals" :key="p.id ?? 'total'" class="space-y-2 py-2">
           <div class="bar">
-            <strong>{{ p.label }}</strong
-            ><span class="ml-auto tabular-nums">{{ p.before.total }} → {{ p.after.total }} / 100</span>
+            <strong>{{ p.label }}</strong>
+            <span class="muted" data-testid="score-source">{{ p.verified ? (en ? 'Separate scores' : '单独复评') : (en ? 'Self-rated' : '生成时自评') }}</span>
+            <span class="ml-auto tabular-nums">{{ p.before.total }} → {{ p.after.total }} / 100</span>
           </div>
+          <p v-if="p.reason" class="muted" data-testid="reason">{{ p.reason }}</p>
+          <p v-if="p.warnings.length" data-testid="constraint-warning" class="rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+            {{ en ? 'Check changed or missing wording before accepting individually' : '下列原文表述可能已改变或遗漏，请逐条核对后采用' }} · {{ p.warnings.join(' / ') }}
+          </p>
+          <p v-if="p.after.total < p.before.total" class="muted">
+            {{ en ? 'The revision scored lower. Check the differences before accepting.' : '新稿分数下降，请查看分项和差异后再决定是否采用。' }}
+          </p>
           <div class="change">
             <div
               v-for="(line, i) in computeLineDiff(p.before.text, p.after.text).lines"
@@ -490,6 +527,7 @@ function revert() {
               {{ line.type === 'add' ? '+ ' : line.type === 'remove' ? '− ' : '  ' }}{{ line.text }}
             </div>
           </div>
+          <p v-if="p.verified" class="muted">{{ en ? 'Same model, separate calls. Only the two texts were scored, without section context.' : '同一模型分别评分，未附带其他段落、历史建议或对方版本。' }}</p>
           <details>
             <summary>{{ en ? 'Scores & feedback' : '查看分项与建议' }}</summary>
             <p v-for="[id, cn, us] in rubric" :key="id">
@@ -499,9 +537,15 @@ function revert() {
             <p>{{ p.after.advice.join(' ') }}</p>
           </details>
           <div class="bar">
+            <button data-testid="compare" :disabled="disabled" @click="trial = p">
+              <Columns2 />{{ en ? 'A/B test' : 'A/B 试跑' }}
+            </button>
+            <button v-if="!p.verified" data-testid="rescore" :disabled="disabled" @click="rescore(p)">
+              <Gauge />{{ en ? 'Score separately · 2 calls' : '单独复评 · 2 次请求' }}
+            </button>
             <button class="primary" data-testid="accept" :disabled="disabled" @click="accept([p])">
               <Check />{{ en ? 'Accept' : '采用' }}</button
-            ><button @click="dismiss(p)">{{ en ? 'Discard' : '放弃' }}</button
+            ><button :disabled="disabled" @click="dismiss(p)">{{ en ? 'Discard' : '放弃' }}</button
             ><button v-if="p.id" @click="choose(p.id)">{{ en ? 'Locate' : '查看节点' }}</button>
           </div>
         </article>
@@ -521,6 +565,8 @@ function revert() {
       </template>
     </div>
   </section>
+  <TrialDialog v-if="trial" :item="trial" :session="s" :stale="stale || disabled"
+    @close="trial = undefined" @decide="decide" />
 </template>
 <style scoped>
 .studio {

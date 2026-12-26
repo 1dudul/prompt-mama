@@ -47,7 +47,16 @@ export interface ChatMessage {
 }
 
 export type Decision = 'auto' | 'locked' | 'excluded' | 'undecided';
+export interface Clarification {
+  question: string;
+  options: string[];
+  multiple: boolean;
+  status: 'pending' | 'answered' | 'skipped';
+  answer?: string;
+}
+
 export interface FeatureNode {
+  clarification?: Clarification;
   sourceState?: 'new' | 'changed' | 'missing' | 'review';
   sourceDescription?: string;
   decision?: Decision;
@@ -159,6 +168,8 @@ export interface SessionRecord {
   activeVersionId: string;
   finalPrompt: string;
   scenario?: 'idea' | 'rewrite' | 'project';
+  layout?: 'map' | 'tree';
+  impactModelRevision?: string;
   quality?: import('./optimizer.js').Review;
   language?: 'en' | 'zh';
   cheapInputTokens: number;
@@ -195,6 +206,7 @@ export interface ExportAdapter {
 
 export interface SavedTemplate {
   scenario?: SessionRecord['scenario'];
+  layout?: SessionRecord['layout'];
   id: string;
   name: string;
   createdAt: number;
@@ -220,6 +232,7 @@ export interface HttpProxyRequest {
 }
 
 export interface StreamHandlers {
+  jsonObject?: boolean;
   onChunk: (delta: string) => void;
   onDone?: (fullText: string) => void;
   onError?: (error: Error) => void;

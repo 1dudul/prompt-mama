@@ -1,16 +1,18 @@
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import {
   allNodes,
   effectivePrompt,
   nodePath,
   protectedPath,
   reconcileTree,
+  relationKey,
   setChecked,
   previewPrompt,
+  preservesSections,
+  splitSections,
   applyPromptVariables,
   buildDecomposeTreeMessages,
   buildExpandNodeMessages,
-  buildRefineTreeMessages,
   CHILDREN_JSON_DELIMITER,
   countCheckedNodes,
   createNodeId,
@@ -25,6 +27,7 @@ import {
   TREE_JSON_DELIMITER,
   type ExportFormat,
   type FeatureNode,
+  type ImpactSource,
   type NodeRelation,
   type ProjectLink,
   type PromptTemplateId,
@@ -73,6 +76,7 @@ function restoreSession(item: SessionRecord, imported = false): SessionRecord {
   for (const n of allNodes(draft.tree)) {
     for (const key of ['history', 'assignee', 'status']) Reflect.deleteProperty(n, key);
   }
+  if (imported) delete draft.impactModelRevision;
   if (draft.project) {
     draft.scenario = 'project';
     const link = draft.project;
@@ -126,6 +130,7 @@ const expandingNodeId = ref<string | null>(null);
 const liveThinking = ref('');
 const errorMessage = ref('');
 const statusToast = ref('');
+const impactEvent = shallowRef<{sessionId:string; changes:ImpactSource[]}>();
 
 interface GraphSnapshot {
   tree: FeatureNode[];
@@ -264,6 +269,23 @@ export function useSession() {
     redoMap.value[s.id] = [];
   }
 
+  // Only call on an explicit edit. Restoring history, model sync and importing must stay silent.
+  function committedNodes(previous?: Pick<FeatureNode,'id'|'prompt'|'label'>) {
+    const s = activeSession.value;
+    if (!s.impactModelRevision || s.impactModelRevision !== settings.modelRevision) return;
+    const snapshot = undoMap.value[s.id]?.at(-1);
+    if (!snapshot && !previous) return;
+    const old = new Map((previous ? [previous] : allNodes(snapshot!.tree)).map(n=>[n.id,n]));
+    const changes:ImpactSource[] = [];
+    for (const n of allNodes(s.tree)) {
+      if(previous && n.id!==previous.id)continue;
+      const was=old.get(n.id);
+      if (!was) changes.push({id:n.id});
+      else if(was.prompt!==n.prompt || was.label!==n.label) changes.push({id:n.id,before:{label:was.label,prompt:was.prompt}});
+    }
+    if(changes.length) impactEvent.value={sessionId:s.id,changes};
+  }
+
   function undo() {
     const s = activeSession.value;
     const stack = undoMap.value[s.id];
@@ -372,6 +394,7 @@ export function useSession() {
       id: createId('tpl'),
       name,
       scenario: s.scenario,
+      layout: s.layout,
       createdAt: Date.now(),
       rawInput: s.rawInput,
       tree: JSON.parse(JSON.stringify(s.tree)) as FeatureNode[],
@@ -390,6 +413,7 @@ export function useSession() {
     s.rawInput = tpl.rawInput;
     s.tree = JSON.parse(JSON.stringify(tpl.tree)) as FeatureNode[];
     s.scenario = tpl.scenario ?? 'idea';
+    s.layout = tpl.layout;
     s.language = settings.locale;
     s.relations = JSON.parse(JSON.stringify(tpl.relations)) as NodeRelation[];
     s.finalPrompt = tpl.finalPrompt;
@@ -414,7 +438,7 @@ export function useSession() {
     const payload = {
       schema: 'promptree-backup/v1',
       exportedAt: new Date().toISOString(),
-      sessions: sessions.value.map((session) => ({ ...session, project: undefined })),
+      sessions: sessions.value.map((session) => ({ ...session, project: undefined, impactModelRevision: undefined })),
       templates: savedTemplates.value,
     };
     const stamp = new Date().toISOString().slice(0, 10);
@@ -526,15 +550,20 @@ export function useSession() {
     return false;
   }
 
-  function updateNodePrompt(nodeId: string, prompt: string) {
+  function updateNodePrompt(nodeId: string, prompt: string, committed=true) {
     const found = findNodePath(activeSession.value.tree, nodeId);
     if (!found || found.node.prompt === prompt || isProtected(nodeId)) return;
     pushUndoSnapshot();
     const n = found.node;
     n.originalPrompt ??= n.prompt;
     n.prompt = prompt;
+    if (n.clarification?.answer && !prompt.includes(n.clarification.answer)) {
+      n.clarification.status='pending';
+      delete n.clarification.answer;
+    }
     activeSession.value.treeDirty = true;
     activeSession.value.updatedAt = Date.now();
+    if(committed) committedNodes();
   }
 
   function missingApiMsg(): string {
@@ -586,6 +615,7 @@ export function useSession() {
       if (note !== undefined) found.node.note = note.trim() || undefined;
       activeSession.value.treeDirty = true;
       activeSession.value.updatedAt = Date.now();
+      committedNodes();
     }
   }
 
@@ -615,6 +645,7 @@ export function useSession() {
     }
     s.treeDirty = true;
     s.updatedAt = Date.now();
+    committedNodes();
   }
 
   function reparentNode(sourceId: string, targetParentId: string | null): boolean {
@@ -683,10 +714,12 @@ export function useSession() {
   }
 
   function addRelation(fromId: string, toId: string, type: RelationType, label?: string) {
-    if (!fromId || !toId || fromId === toId) return;
+    if (!fromId || !toId || fromId === toId || isProtected(fromId) || isProtected(toId)) return;
+    if (![fromId,toId].every(id=>nodePath(activeSession.value.tree,id).length)) return;
     const s = activeSession.value;
     pushUndoSnapshot();
-    const dup = s.relations.find((r) => r.fromId === fromId && r.toId === toId && r.type === type);
+    const key = relationKey(fromId, toId, type);
+    const dup = s.relations.find((r) => relationKey(r.fromId,r.toId,r.type) === key);
     if (dup) {
       if (label !== undefined) dup.label = label.trim() || undefined;
       s.treeDirty = true;
@@ -710,6 +743,7 @@ export function useSession() {
     const s = activeSession.value;
     const idx = s.relations.findIndex((r) => r.id === relationId);
     if (idx !== -1) {
+      if (isProtected(s.relations[idx].fromId) || isProtected(s.relations[idx].toId)) return;
       pushUndoSnapshot();
       s.relations.splice(idx, 1);
       s.treeDirty = true;
@@ -747,9 +781,10 @@ export function useSession() {
     }
   }
 
-  async function decomposeIdea() {
+  async function decomposeIdea(autoImpact = false) {
     const s = activeSession.value;
     const raw = s.rawInput.trim();
+    const destination = settings.modelRevision;
     if (!raw) {
       errorMessage.value = settings.locale === 'en' ? 'Enter a task or idea first' : '请先输入需求想法';
       return;
@@ -804,8 +839,25 @@ export function useSession() {
       if (request.signal.aborted || activeSession.value !== s) return;
       if (before !== JSON.stringify([s.rawInput, s.tree, s.relations]))
         throw Error('Draft changed · 原稿已更改，请重试');
-      const parsed = reconcileTree(initial ? [] : s.tree, s.relations, parseTreeDecomposeOutput(fullText));
+      const incoming = parseTreeDecomposeOutput(fullText);
+      // IDs such as n1 and n2 are local to a response, not persistent node identities.
+      const ids = new Map<string,string>();
+      for (const n of allNodes(incoming.nodes)) {
+        ids.set(n.id, createNodeId());
+        n.id = ids.get(n.id)!;
+      }
+      for (const r of incoming.relations) {
+        r.id = createNodeId('rel');
+        r.fromId = ids.get(r.fromId)!;
+        r.toId = ids.get(r.toId)!;
+      }
+      const parsed = reconcileTree(initial ? [] : s.tree, s.relations, incoming);
       if (s.scenario === 'rewrite') {
+        if (initial && parsed.nodes.length && !preservesSections(raw, parsed.nodes)) {
+          parsed.nodes = splitSections(raw);
+          parsed.relations = [];
+          notify(settings.locale === 'en' ? 'AI changed the source. Split original paragraphs instead.' : '模型改写了原文，已按原始段落分段。');
+        }
         const joined = allNodes(parsed.nodes)
           .map((n) => n.prompt)
           .join('\n');
@@ -815,6 +867,7 @@ export function useSession() {
       }
       s.thinkingLog = parsed.thinking;
       if (parsed.nodes.length > 0) {
+        if (initial && autoImpact && s.scenario === 'idea') s.impactModelRevision = destination;
         s.tree = parsed.nodes;
         s.relations = parsed.relations;
         s.treeDirty = true;
@@ -897,6 +950,7 @@ export function useSession() {
         for (const n of allNodes(fresh)) n.id = createNodeId();
         if (!fresh.length) return;
         found.node.children.push(...fresh);
+        committedNodes();
         for (const parent of nodePath(s.tree, nodeId)) parent.checked = true;
         found.node.expanded = true;
         found.node.checked = true;
@@ -910,73 +964,6 @@ export function useSession() {
     } finally {
       if (request !== activeAbortController) return;
       expandingNodeId.value = null;
-      liveThinking.value = '';
-      activeAbortController = null;
-    }
-  }
-
-  async function refineTreeWithAi(instruction: string) {
-    const s = activeSession.value;
-    const text = instruction.trim();
-    if (!text) return;
-
-    if (s.tree.length === 0) {
-      s.rawInput = s.rawInput ? `${s.rawInput}\n${text}` : text;
-      await decomposeIdea();
-      return;
-    }
-
-    if (!hasValidModelConfig()) {
-      errorMessage.value = missingApiMsg();
-      return;
-    }
-
-    stopActiveRequest();
-    if (s.tree.length > 0) pushUndoSnapshot();
-    errorMessage.value = '';
-    isDecomposing.value = true;
-    liveThinking.value = '';
-
-    const request = new AbortController();
-    activeAbortController = request;
-    const before = JSON.stringify([s.rawInput, s.tree, s.relations]);
-    try {
-      const messages = buildRefineTreeMessages({
-        rawInput: s.rawInput,
-        fullTree: s.tree,
-        instruction: text,
-        rewrite: s.scenario === 'rewrite',
-        language: settings.locale,
-        limits: settings.decomposeLimits,
-      });
-
-      let buffer = '';
-      const fullText = await sharedLlmClient.stream(settings.model, messages, {
-        signal: request.signal,
-        onChunk: (delta) => {
-          buffer += delta;
-          liveThinking.value = extractLiveThinking(buffer, TREE_JSON_DELIMITER);
-        },
-      });
-      if (request.signal.aborted || activeSession.value !== s) return;
-      if (before !== JSON.stringify([s.rawInput, s.tree, s.relations]))
-        throw Error('Draft changed · 原稿已更改，请重试');
-      const parsed = reconcileTree(s.tree, s.relations, parseTreeDecomposeOutput(fullText));
-      s.thinkingLog = parsed.thinking;
-      if (parsed.nodes.length > 0) {
-        s.tree = parsed.nodes;
-        s.relations = parsed.relations;
-        s.treeDirty = true;
-        notify(settings.locale === 'en' ? 'Tree updated' : '已按要求更新需求树');
-      }
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
-        errorMessage.value = err instanceof Error ? err.message : String(err);
-      }
-    } finally {
-      if (request !== activeAbortController) return;
-      previewTree.value = [];
-      isDecomposing.value = false;
       liveThinking.value = '';
       activeAbortController = null;
     }
@@ -1033,6 +1020,7 @@ export function useSession() {
       delete redoMap.value[activeSession.value.id];
     },
     pushUndoSnapshot,
+    impactEvent, committedNodes,
     saveVersion,
     selectSession,
     deleteSession,
@@ -1061,7 +1049,6 @@ export function useSession() {
     decomposeIdea,
     expandNodeWithAi,
     copyNodePrompt,
-    refineTreeWithAi,
     instantAssemblePrompt,
     exportFormattedPrompt,
     copyFinalPrompt,

@@ -15,6 +15,7 @@ export interface PositionedRelationEdge {
 export interface PositionedNode {
   id: string;
   isRoot: boolean;
+  left?: boolean;
   depth: number;
   branchIndex: number;
   label: string;
@@ -72,6 +73,7 @@ function getNodeSize(depth: number, hasPrompt: boolean): { width: number; height
 interface MeasureNode {
   id: string;
   isRoot: boolean;
+  left?: boolean;
   depth: number;
   branchIndex: number;
   label: string;
@@ -225,6 +227,43 @@ export function computeHorizontalTreeLayout(
   };
 }
 
+// Keep siblings in source order. Reflect one half around a common root, without changing the tree.
+export function computeMindMapLayout(rootLabel: string, branches: FeatureNode[]): TreeLayoutResult {
+  if (branches.length < 2) return computeHorizontalTreeLayout(rootLabel, branches);
+  const weights = branches.map((n,i) => buildMeasureTree(n,1,i).subtreeHeight + GROUP_GAP);
+  const total = weights.reduce((sum,h) => sum+h,0);
+  let cut = 1, sum = 0, min = Infinity;
+  for (let i=0;i<branches.length-1;i++) {
+    sum += weights[i];
+    if (Math.abs(total-2*sum) < min) { cut = i+1; min = Math.abs(total-2*sum); }
+  }
+  const left = computeHorizontalTreeLayout(rootLabel,branches.slice(0,cut));
+  const right = computeHorizontalTreeLayout(rootLabel,branches.slice(cut));
+  const rx = left.width - PADDING_X;
+  const cy = Math.max(left.height,right.height)/2 - 20;
+  const nodes: PositionedNode[] = [], edges: TreeEdge[] = [];
+  for (const side of [left,right]) {
+    const mirror = side === left;
+    const dy = cy - side.nodes[0].y - ROOT_HEIGHT/2;
+    const positions = new Map<string, PositionedNode>();
+    for (const n of side.nodes) {
+      const x = n.isRoot ? rx : mirror ? rx - (n.x + n.width - PADDING_X - ROOT_WIDTH) : rx + n.x - PADDING_X;
+      const p = { ...n, x, y:n.y+dy, left:mirror && !n.isRoot,
+        branchIndex:n.branchIndex + (mirror || n.isRoot ? 0 : cut) };
+      positions.set(p.id,p);
+      if (!n.isRoot || mirror) nodes.push(p);
+    }
+    for (const e of side.edges) {
+      const p = positions.get(e.fromId)!, c = positions.get(e.toId)!;
+      const x1 = mirror ? p.x : p.x + p.width, y1 = p.y + p.height/2;
+      const x2 = mirror ? c.x + c.width : c.x, y2 = c.y + c.height/2;
+      const mid = (x1+x2)/2;
+      edges.push({...e,branchIndex:c.branchIndex,path:'M '+x1+' '+y1+' C '+mid+' '+y1+', '+mid+' '+y2+', '+x2+' '+y2});
+    }
+  }
+  return {nodes,edges,width:rx+right.width-PADDING_X,height:Math.max(left.height,right.height)};
+}
+
 function segmentHitsBox(
   x1: number,
   y1: number,
@@ -261,13 +300,14 @@ export function computeRelationArcs(
   const map = new Map(nodes.map((n) => [n.id, n]));
   const result: PositionedRelationEdge[] = [];
 
+  const lanes = { top: 0, bottom: 0 };
   relations.forEach((rel, index) => {
     const a = map.get(rel.fromId);
     const b = map.get(rel.toId);
     if (!a || !b) return;
 
     const sameColumn = Math.abs(a.x - b.x) < 50;
-    const laneOffset = 42 + (index % 5) * 30;
+    const laneOffset = 64 + (index % 5) * 23;
     const spanTop = Math.min(a.y, b.y);
     const spanBottom = Math.max(a.y + a.height, b.y + b.height);
 
@@ -275,10 +315,24 @@ export function computeRelationArcs(
     let labelX: number;
     let labelY: number;
 
-    if (sameColumn) {
-      const startX = a.x + a.width;
+    if (!!a.left !== !!b.left) {
+      // Cross the central trunk in a free lane above or below both branches.
+      const x1 = a.x + a.width/2, x2 = b.x + b.width/2;
+      const upper = (a.y + b.y + a.height)/2 < (map.get('__root__')?.y ?? 0) + ROOT_HEIGHT/2;
+      const lane = upper ? lanes.top++ : lanes.bottom++;
+      const corridor = nodes.filter(n => n.x < Math.max(x1,x2) && n.x+n.width > Math.min(x1,x2));
+      const gap = 30 + lane*31;
+      const y = upper ? Math.min(...corridor.map(n=>n.y))-gap : Math.max(...corridor.map(n=>n.y+n.height))+gap;
+      const ax = a.left ? a.x+a.width : a.x, bx = b.left ? b.x+b.width : b.x;
+      const ay = a.y + a.height/2, by = b.y + b.height/2;
+      const dx = (a.left ? 1 : -1) * (20 + lane%4*9), dy = upper ? -14 : 14;
+      path = 'M '+ax+' '+ay+' q '+dx+' 0 '+dx+' '+dy+' V '+(y-dy)+' q 0 '+dy+' '+dx+' '+dy+
+        ' H '+(bx-2*dx)+' q '+dx+' 0 '+dx+' '+(-dy)+' V '+(by+dy)+' q 0 '+(-dy)+' '+dx+' '+(-dy);
+      labelX = (x1+x2)/2; labelY = y;
+    } else if (sameColumn) {
+      const startX = a.left ? a.x : a.x + a.width;
       const startY = a.y + a.height / 2;
-      const endX = b.x + b.width;
+      const endX = b.left ? b.x : b.x + b.width;
       const endY = b.y + b.height / 2;
 
       // Find the rightmost edge of any node overlapping this vertical corridor on or right of this column
@@ -291,7 +345,7 @@ export function computeRelationArcs(
         }
       }
 
-      const bowX = corridorRight + laneOffset;
+      const bowX = a.left ? startX - laneOffset : corridorRight + laneOffset;
       path = `M ${startX} ${startY} C ${bowX} ${startY}, ${bowX} ${endY}, ${endX} ${endY}`;
       labelX = 0.25 * startX + 0.75 * bowX;
       labelY = (startY + endY) / 2;

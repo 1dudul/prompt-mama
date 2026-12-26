@@ -3,9 +3,9 @@
 <p align="center"><strong>Build a prompt from an idea, an existing project or a draft. Improve one section at a time, then copy the result.</strong></p>
 <p align="center"><a href="README.md">简体中文</a> · <a href="docs/examples/player-en.json">Example project</a></p>
 
-![Selecting playback controls and reviewing a five-part evaluation in the Chinese desktop interface](docs/images/studio.png)
+![Playback, playlist and lyrics nodes connected across a mind map](docs/images/mind-map.png)
 
-This screenshot shows the desktop app with responses from a local test fixture. The v0.3.0 installers still use the previous interface. Build from source to try this version.
+This screenshot shows a live DeepSeek response in the Windows development build. The v0.3.0 installers still use the previous interface. Build from source to try this version.
 
 ## Choose a starting point
 
@@ -17,15 +17,46 @@ This screenshot shows the desktop app with responses from a local test fixture. 
 
 Press Ctrl / ⌘ + F to find a section. **Preview** shows the combined text. Fill variables before copying or exporting Markdown. JSON export includes the tree and relations. Use **Settings → General & Data** to import the example backup.
 
+## Work on the map
+
+1. Start with a music player and leave the platform and music source undecided. **Questions** takes you to a node with an open decision. Choose an option, type an answer, skip it or ask for a recommendation. Initial generation can include up to three questions.
+2. Click the seek control and ask for a testable requirement. The local input can revise the selected fragment or add direct children. **Polish & score** opens a detailed editor.
+3. Select **Link** or hold **Shift** while dragging to another node. Use data flow for playback position driving lyric highlighting, dependency for prerequisites, sync for coordinated behavior and conflict for incompatible choices. Follow links from the card. Switch between map and tree without changing the output order.
+4. Use the bottom input for changes across branches. Review suggestions individually, protect branches with a lock and undo with **Ctrl / ⌘ + Z**. Project nodes keep their source-aware editor.
+
+![Answering a question about the target platform](docs/images/map-choice.png)
+
+Local suggestions send the node, ancestor path, direct children, linked neighbors and relations within this group. Global suggestions send the entire map, including unchecked and locked sections. A lock protects content from editing. It may still be sent as context.
+
+### Which other nodes need to change?
+
+**Auto check** is selected by default for new AI-generated idea maps. For existing sessions, manual maps, rewrites and projects, enable it on the canvas. After adding or editing a node, the model checks related requirements and can suggest links to previously unconnected branches. For ambiguous requests, the model can ask a question first. Accept it to choose an answer on the node card and check its impact. **Review suggestions** shows the reason for each edit or link. All impact proposals start unchecked. Discarding or undoing the suggestions preserves your original change. Accepting them does not start another check.
+
+Each check makes an extra API call. Rapid edits are grouped. Only selected, unprotected fragments, relevant links and the previous text of the change are sent for this check. Long maps prioritize linked and downstream nodes. Changing model destinations disables automatic checks. For one-off reviews use **Check related nodes with AI** on a node card.
+
+![DeepSeek suggests updating both time and lyric highlighting after a seek while paused](docs/images/impact-review.png)
+
+In this live DeepSeek test, a read-only progress bar became seekable while paused. The changes to time and lyric highlighting can be reviewed separately. [Adding a sleep timer](docs/images/impact-add.png) produced a proposed playlist exception and a dependency on playback control.
+
 ## Optimization and evaluation
 
-Choose structured, concise, clarification, system or user prompts. Supply optional instructions. Score the current text or request a revision. Compare the diff, accept or discard each suggestion and use feedback to refine it again. Whole-prompt edits retain previous versions. Editing the tree returns the preview to the selected content.
+Existing prompts default to **Polish**, which clarifies the expected answer and how to check it. You can also choose structured, concise, clarification, system or user prompts. Supply optional instructions. Score the current text or request a revision. Compare the diff, accept or discard each suggestion and use feedback to refine it again. Whole-prompt edits retain previous versions. Editing the tree returns the preview to the selected content.
 
 Batch actions send one API request per selected, editable section, including nested sections. Project batches include authored change prompts only. Stop a batch at any time. Review the lowest scoring sections first.
 
-The model awards 0–20 points each for intent, context, constraints, output and verification. The client validates the marks and sums them. Optimization returns both assessments in the same request. Scores are estimates. They do not measure downstream performance. The app reviews placeholders before filling their values.
+The model awards 0–20 points each for intent, context, constraints, output and verification. The client validates the marks and sums them. Optimization returns both assessments in the same request. **Score separately** sends two additional requests without previous feedback, the other draft or section context. During section editing and scoring, up to 4,000 characters from the other selected editable sections provide context. Revisions cannot add or drop variables. Changes to common quantities, formats and prohibitions may require individual acceptance. These wording checks cannot detect every change in meaning. Scores are estimates. They do not measure downstream performance. The app reviews placeholders before filling their values.
 
 ![Reviewing a proposed change and its scores before accepting it](docs/images/revision.png)
+
+## A/B test
+
+Choose **A/B test** on a pending suggestion. Fill the shared test variables or append sample input. When revising a selected section of an existing prompt, both previews include the other selected sections. Check the previews before sending them to your model. **Run both** makes two separate calls with the same settings. Stop, retry a failed side, or copy either answer.
+
+Scores describe the prompts. Editable local checks count non-whitespace characters and nonempty lines and can validate strict JSON. Check facts and tone yourself. **Keep original** discards this suggestion. **Accept revision** saves the revised template. Closing clears the sample and answers without saving them in the session.
+
+![Live DeepSeek A/B test with fictional meeting notes in the Chinese interface](docs/images/ab-trial.png)
+
+Both answers fit the limit. The original retained who proposed the launch date, while the revision grouped action items by responsibility.
 
 ## Models and privacy
 
